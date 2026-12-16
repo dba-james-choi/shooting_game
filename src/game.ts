@@ -279,8 +279,11 @@ export class Game {
     this.save.coins += reward.total;
     if (won) {
       this.current = sim.level.index + 1;
-      this.save.level = Math.max(this.save.level, this.current);
-      this.save.best = Math.max(this.save.best, this.current);
+      // only in-order progress unlocks levels (a ?level=N jump ahead doesn't skip the ones between)
+      if (sim.level.index === this.save.level) {
+        this.save.level = this.current;
+        this.save.best = Math.max(this.save.best, this.current);
+      }
     }
     storeSave(this.save);
     // snapshot what the result screen shows, so it matches the reward exactly
