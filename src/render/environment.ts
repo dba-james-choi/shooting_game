@@ -126,13 +126,20 @@ export class Environment {
   build(length: number): void {
     if (this.bridge) {
       this.scene.remove(this.bridge);
+      const mats = new Set<THREE.Material>();
       this.bridge.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.geometry.dispose();
+        if (!(o instanceof THREE.Mesh)) return;
+        o.geometry.dispose();
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) mats.add(m);
+        if (o instanceof THREE.InstancedMesh) o.dispose();
       });
+      for (const m of mats) m.dispose(); // the shared deck texture itself is kept
     }
     if (this.clouds) {
       this.scene.remove(this.clouds);
       this.clouds.geometry.dispose();
+      (this.clouds.material as THREE.Material).dispose();
+      this.clouds.dispose();
     }
     const g = new THREE.Group();
     const start = -40;

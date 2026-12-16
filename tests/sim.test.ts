@@ -101,3 +101,22 @@ describe('sim: bullets', () => {
     expect(sim.bCount).toBeLessThanOrEqual(3200);
   });
 });
+
+describe('sim: robustness', () => {
+  it('ignores zero, negative and NaN time steps', () => {
+    const sim = makeSim(emptyLevel(200), { startSoldiers: 10 });
+    run(sim, 0, 0.5);
+    for (const dt of [0, -1, Number.NaN]) sim.step(dt, { targetX: 1 });
+    run(sim, 0, 0.2);
+    for (let i = 0; i < sim.count; i++) {
+      expect(Number.isFinite(sim.sx[i])).toBe(true);
+      expect(Number.isFinite(sim.sz[i])).toBe(true);
+    }
+  });
+
+  it('treats a NaN steering target as "stay"', () => {
+    const sim = makeSim(emptyLevel(200));
+    run(sim, Number.NaN, 0.5);
+    expect(Number.isFinite(sim.cx)).toBe(true);
+  });
+});

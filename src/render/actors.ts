@@ -171,6 +171,7 @@ const prisonerMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 export class CageView {
   readonly root = new THREE.Group();
   private readonly barsMat = new THREE.MeshLambertMaterial({ color: '#c7cede' });
+  private readonly baseMat = new THREE.MeshLambertMaterial({ color: '#3a405c' });
   private readonly prisoners: THREE.Mesh[] = [];
   private readonly bar = new HealthBar(2.0);
   private readonly label: THREE.Mesh;
@@ -181,8 +182,7 @@ export class CageView {
     soldierGeoCache ??= soldierGeometry();
     const w = CAGE_HW * 2;
     const d = CAGE_HD * 2;
-    const baseMat = new THREE.MeshLambertMaterial({ color: '#3a405c' });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.2, d + 0.2), baseMat);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.2, d + 0.2), this.baseMat);
     base.position.y = 0.1;
     base.receiveShadow = true;
     const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.16, d + 0.2), this.barsMat);
@@ -264,10 +264,13 @@ export class CageView {
 
   dispose(): void {
     this.barsMat.dispose();
+    this.baseMat.dispose();
     this.bar.dispose();
+    const owned = new Set<THREE.BufferGeometry>();
     this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh && o.geometry !== soldierGeoCache) o.geometry.dispose();
+      if (o instanceof THREE.Mesh && o.geometry !== soldierGeoCache && o.geometry !== barGeo) owned.add(o.geometry);
     });
+    for (const g of owned) g.dispose();
     (this.label.material as THREE.Material).dispose();
   }
 }

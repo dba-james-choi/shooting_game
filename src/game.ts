@@ -69,9 +69,8 @@ export class Game {
     this.autopilot = params.get('auto') === '1';
 
     this.hud.onPlay = () => this.play();
+    // progress is saved the moment a level is won, so "next" just loads the saved level
     this.hud.onNext = () => {
-      this.save.level += 1;
-      storeSave(this.save);
       this.loadLevel(this.save.level);
       this.play();
     };
@@ -81,7 +80,11 @@ export class Game {
     };
     window.addEventListener('resize', () => this.renderer.resize());
     window.addEventListener('keydown', (e) => {
-      if ((e.code === 'Space' || e.code === 'Enter') && this.mode === 'menu') this.play();
+      if (e.code !== 'Space' && e.code !== 'Enter') return;
+      if (e.repeat) return;
+      if (this.mode === 'menu' || (this.mode === 'result' && this.pendingResult === null)) {
+        if (this.hud.confirm()) e.preventDefault();
+      }
     });
   }
 
@@ -103,6 +106,7 @@ export class Game {
     this.input.enabled = false;
     this.hud.setLevel(n);
     this.hud.hideResult();
+    this.hud.showHint(false);
     this.hud.clearFx();
     this.resultDelay = -1;
     this.pendingResult = null;
@@ -157,7 +161,7 @@ export class Game {
       if (this.resultDelay < 0 && this.pendingResult !== null) {
         this.hud.showResult({
           won: this.pendingResult,
-          level: this.save.level,
+          level: sim.level.index,
           survivors: sim.count,
           crates: sim.stats.cratesBroken,
         });
@@ -227,12 +231,16 @@ export class Game {
           this.input.enabled = false;
           this.pendingResult = true;
           this.resultDelay = 1.2;
+          this.hud.showHint(false);
+          this.save.level = this.sim.level.index + 1;
+          storeSave(this.save);
           break;
         case 'lose':
           this.mode = 'result';
           this.input.enabled = false;
           this.pendingResult = false;
           this.resultDelay = 1.0;
+          this.hud.showHint(false);
           this.renderer.shake(0.6);
           break;
         default:

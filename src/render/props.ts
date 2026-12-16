@@ -28,6 +28,7 @@ class CrateView {
   readonly root = new THREE.Group();
   private readonly box: THREE.Mesh;
   private readonly sideMat: THREE.MeshLambertMaterial;
+  private readonly topMat: THREE.MeshLambertMaterial;
   private readonly labelMat: THREE.MeshBasicMaterial;
   private readonly bar: THREE.Group;
   private readonly barFill: THREE.Mesh;
@@ -38,11 +39,12 @@ class CrateView {
     const st = CRATE_STYLES[c.kind];
     this.sideMat = new THREE.MeshLambertMaterial({ color: st.side, transparent: true });
     this.labelMat = new THREE.MeshBasicMaterial({ map: labelTexture(st.label(c.value), st.style), transparent: true });
+    this.topMat = new THREE.MeshLambertMaterial({ color: st.style.bg, transparent: true });
     // +x, -x, +y(top), -y, +z(front, faces camera), -z
     this.box = new THREE.Mesh(crateGeo, [
       this.sideMat,
       this.sideMat,
-      this.labelMat,
+      this.topMat,
       this.sideMat,
       this.labelMat,
       this.sideMat,
@@ -71,7 +73,7 @@ class CrateView {
       const t = this.dying / 0.16;
       const s = 1 + t * 0.35;
       this.box.scale.set(s, s, s);
-      this.sideMat.opacity = this.labelMat.opacity = Math.max(0, 1 - t);
+      this.sideMat.opacity = this.topMat.opacity = this.labelMat.opacity = Math.max(0, 1 - t);
       this.bar.visible = false;
       if (t >= 1) {
         this.root.visible = false;
@@ -82,6 +84,7 @@ class CrateView {
     const punch = c.hitT > 0 ? 1 + c.hitT * 1.1 : 1;
     this.box.scale.set(punch, 1 / punch, punch);
     this.sideMat.emissive.setRGB(c.hitT * 6, c.hitT * 6, c.hitT * 6);
+    this.topMat.emissive.setRGB(c.hitT * 6, c.hitT * 6, c.hitT * 6);
     const f = c.hp / c.maxHp;
     if (f < 0.999) {
       this.bar.visible = true;
@@ -93,6 +96,7 @@ class CrateView {
 
   dispose(): void {
     this.sideMat.dispose();
+    this.topMat.dispose();
     this.labelMat.dispose();
     (this.barFill.material as THREE.Material).dispose();
   }
@@ -118,6 +122,7 @@ class GateSideView {
   private readonly frameMat: THREE.MeshLambertMaterial;
   private readonly label = new DynamicLabel(256, 128);
   private readonly labelMesh: THREE.Mesh;
+  private readonly topGeo: THREE.BoxGeometry;
 
   constructor(s: GateSide) {
     const w = s.x1 - s.x0;
@@ -139,7 +144,8 @@ class GateSideView {
     p1.position.set(-w / 2 + 0.12, 1.375, 0);
     const p2 = new THREE.Mesh(postGeo, this.frameMat);
     p2.position.set(w / 2 - 0.12, 1.375, 0);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, 0.2, 0.2), this.frameMat);
+    this.topGeo = new THREE.BoxGeometry(w - 0.1, 0.2, 0.2);
+    const top = new THREE.Mesh(this.topGeo, this.frameMat);
     top.position.y = 2.65;
     p1.castShadow = p2.castShadow = top.castShadow = true;
     this.labelMesh = new THREE.Mesh(
@@ -167,6 +173,7 @@ class GateSideView {
 
   dispose(): void {
     this.label.dispose();
+    this.topGeo.dispose();
     this.panelMat.dispose();
     this.frameMat.dispose();
     (this.labelMesh.material as THREE.Material).dispose();
@@ -193,6 +200,21 @@ class GateView {
 
   dispose(): void {
     for (const s of this.sides) s.dispose();
+  }
+}
+
+/** Disposes every geometry, material and texture under a node (for objects that own them). */
+export function disposeTree(root: THREE.Object3D): void {
+  const mats = new Set<THREE.Material>();
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    o.geometry.dispose();
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) mats.add(m);
+  });
+  for (const m of mats) {
+    const map = (m as THREE.MeshBasicMaterial).map;
+    if (map) map.dispose();
+    m.dispose();
   }
 }
 
@@ -228,6 +250,7 @@ export class PropsView {
   private brutes: BruteView[] = [];
   private barrels: BarrelView[] = [];
   private cages: CageView[] = [];
+  private finish: THREE.Group | null = null;
 
   build(sim: Sim): void {
     this.clear();
@@ -256,7 +279,8 @@ export class PropsView {
       this.cages.push(v);
       this.group.add(v.root);
     }
-    this.group.add(this.buildFinish(sim.level.length));
+    this.finish = this.buildFinish(sim.level.length);
+    this.group.add(this.finish);
   }
 
   update(sim: Sim, dt: number, time: number): void {
@@ -312,6 +336,10 @@ export class PropsView {
     this.brutes = [];
     this.barrels = [];
     this.cages = [];
+    if (this.finish) {
+      disposeTree(this.finish);
+      this.finish = null;
+    }
     for (const child of [...this.group.children]) this.group.remove(child);
   }
 

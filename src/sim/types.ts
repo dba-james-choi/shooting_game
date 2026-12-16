@@ -98,9 +98,7 @@ export interface SimInput {
 }
 
 export type SimEventType =
-  | 'crateHit'
   | 'crateBreak'
-  | 'gateHit'
   | 'gatePass'
   | 'join'
   | 'soldierDie'

@@ -376,13 +376,13 @@ body {
   font-family: var(--display);
   font-size: 26px;
   letter-spacing: 0.04em;
-  color: #fff;
+  color: #4a2200;
   padding: 14px 46px 16px;
   border: 3px solid #fff;
   border-radius: 20px;
-  background: linear-gradient(#ffd84a, #ff9a1a);
+  background: linear-gradient(#ffe066, #ffab2e);
   box-shadow: 0 6px 0 #c76a00, 0 12px 26px rgba(0, 0, 0, 0.35);
-  -webkit-text-stroke: 1.5px rgba(120, 50, 0, 0.6);
+  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.5);
   cursor: pointer;
   transition: transform 0.08s;
 }
@@ -420,7 +420,9 @@ body {
 }
 
 .result.lost .result-title {
-  color: var(--red);
+  color: #ff8a95;
+  -webkit-text-stroke: 3px #3a0a14;
+  filter: drop-shadow(0 5px 0 rgba(58, 10, 20, 0.6)) drop-shadow(0 0 18px rgba(255, 77, 94, 0.55));
 }
 
 .result-stats {

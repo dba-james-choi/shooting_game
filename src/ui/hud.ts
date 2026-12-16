@@ -26,6 +26,8 @@ export class Hud {
   private readonly hint: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private lastCount = -1;
+  /** True while a menu / result overlay covers the game. */
+  overlayOpen = true;
 
   constructor(root: HTMLElement) {
     root.innerHTML = `
@@ -75,7 +77,7 @@ export class Hud {
   }
 
   setCount(n: number, x: number, y: number, visible: boolean): void {
-    this.count.style.display = visible && n > 0 ? 'block' : 'none';
+    this.count.style.display = visible && n > 0 && !this.overlayOpen ? 'block' : 'none';
     this.count.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     if (n !== this.lastCount) {
       if (this.lastCount >= 0) {
@@ -114,10 +116,25 @@ export class Hud {
   showStart(level: number): void {
     this.setLevel(level);
     this.start.classList.remove('hidden');
+    this.overlayOpen = true;
   }
 
   hideStart(): void {
     this.start.classList.add('hidden');
+    this.overlayOpen = !this.result.classList.contains('hidden');
+  }
+
+  /** Activates the visible overlay's primary button (keyboard shortcut). */
+  confirm(): boolean {
+    if (!this.result.classList.contains('hidden')) {
+      el<HTMLButtonElement>(this.result, '[data-result-btn]').click();
+      return true;
+    }
+    if (!this.start.classList.contains('hidden')) {
+      this.onPlay();
+      return true;
+    }
+    return false;
   }
 
   showResult(info: ResultInfo): void {
@@ -130,10 +147,13 @@ export class Hud {
       : `<div><span>LEVEL</span><b>${info.level}</b></div><div><span>부순 상자</span><b>${info.crates}</b></div>`;
     el(this.result, '[data-result-btn]').textContent = info.won ? '다음 레벨 ▶' : '다시 도전';
     this.result.classList.remove('hidden');
+    this.overlayOpen = true;
+    this.showHint(false);
   }
 
   hideResult(): void {
     this.result.classList.add('hidden');
+    this.overlayOpen = !this.start.classList.contains('hidden');
   }
 
   clearFx(): void {

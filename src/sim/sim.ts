@@ -354,6 +354,8 @@ export class Sim {
   }
 
   step(dt: number, input: SimInput): void {
+    // Zero/negative/NaN frames (duplicate rAF timestamps, clock hiccups) must not poison positions.
+    if (!(dt > 0)) return;
     this.time += dt;
     if (this.state !== 'running') {
       // Victory lap / defeat: keep the world animating.
@@ -386,7 +388,7 @@ export class Sim {
     formationShape(this.count, this.shape);
     this.lastCx = this.cx;
     const maxX = this.maxCx();
-    const tx = clamp(input.targetX, -maxX, maxX);
+    const tx = clamp(Number.isFinite(input.targetX) ? input.targetX : this.cx, -maxX, maxX);
     this.cx = approach(this.cx, tx, LATERAL_SPEED * dt);
     this.cx = clamp(this.cx, -maxX, maxX);
 

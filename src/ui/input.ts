@@ -53,6 +53,7 @@ export class Input {
     if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) dir -= 1;
     if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) dir += 1;
     if (this.enabled && dir !== 0) this.targetX += dir * 11 * dt;
+    if (!Number.isFinite(this.targetX)) this.targetX = 0;
     this.targetX = clamp(this.targetX, -maxX, maxX);
   }
 
