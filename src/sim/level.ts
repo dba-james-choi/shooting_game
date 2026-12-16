@@ -122,8 +122,16 @@ export function generateLevel(index: number, tuning: Partial<Tuning> = {}): Leve
         break;
     }
   }
+  // boss levels keep part of the enemy budget for the boss's minion waves
+  const reserve = lvl.boss ? Math.min(1400, Math.round(ctx.squad * 9)) : 0;
+  ctx.budget -= reserve;
   lvl.sections.push({ z, kind: 'horde', expected: Math.round(ctx.squad) });
   z = horde(lvl, z, ctx);
+  if (lvl.boss) {
+    ctx.budget += reserve;
+    lvl.sections.push({ z, kind: 'boss', expected: Math.round(ctx.squad) });
+    z = bossBeat(lvl, z, ctx);
+  }
   lvl.length = Math.round(z + 14);
   return lvl;
 }
@@ -332,6 +340,24 @@ function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   sideCrates(lvl, ctx, rng.sign(), z + 2, 5);
   ctx.squad = Math.max(BASE_SQUAD, ctx.squad - nb * 2 - count * 0.02);
   return z + ENGAGE + 16;
+}
+
+/** Boss arena: a giant that spawns minion waves; a crate column on each side to keep growing. */
+function bossBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
+  const { D } = ctx;
+  const dps = ctx.squad * BASE_FIRE_RATE;
+  const fight = 14 + 0.6 * D.d; // seconds of the expected squad's full fire
+  const minions = Math.max(12, Math.round(ctx.squad * 0.45));
+  const minionHp = Math.max(1, Math.round(enemyHp(ctx, 8, 0.6 + 0.02 * D.d) * 10) / 10);
+  lvl.brutes.push({
+    x: 0,
+    z: z + ENGAGE + 6,
+    hp: Math.round(dps * fight),
+    trigger: z,
+    boss: { minions, minionHp, every: Math.max(3.2, 5 - 0.1 * D.d), speed: D.speed },
+  });
+  for (const s of [-1, 1]) sideCrates(lvl, ctx, s, z + 2, 6);
+  return z + ENGAGE + 22;
 }
 
 /** The final, big swarm: waves between two long crate columns, plus a rescue cage. */

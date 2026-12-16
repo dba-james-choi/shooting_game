@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BARREL_R, BRUTE_R, CAGE_HD, CAGE_HW } from '../sim/constants';
 import type { Barrel, Brute, Cage } from '../sim/sim';
 import { labelTexture } from './labels';
-import { bruteGeometry, soldierGeometry } from './models';
+import { bossGeometry, bruteGeometry, soldierGeometry } from './models';
 
 const barGeo = new THREE.PlaneGeometry(1, 0.14);
 const barBgMat = new THREE.MeshBasicMaterial({ color: '#11162b', transparent: true, opacity: 0.8, depthWrite: false });
@@ -39,22 +39,29 @@ export class HealthBar {
 }
 
 let bruteGeoCache: THREE.BufferGeometry | null = null;
+let bossGeoCache: THREE.BufferGeometry | null = null;
 
 export class BruteView {
   readonly root = new THREE.Group();
   private readonly body: THREE.Mesh;
   private readonly mat: THREE.MeshLambertMaterial;
   private readonly bar = new HealthBar(1.8);
+  private readonly scale: number;
   private dying = 0;
   done = false;
 
   constructor(b: Brute) {
-    bruteGeoCache ??= bruteGeometry();
+    let geo: THREE.BufferGeometry;
+    if (b.boss) geo = bossGeoCache ??= bossGeometry();
+    else geo = bruteGeoCache ??= bruteGeometry();
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.body = new THREE.Mesh(bruteGeoCache, this.mat);
+    this.body = new THREE.Mesh(geo, this.mat);
     this.body.castShadow = true;
-    this.body.scale.setScalar(BRUTE_R / 0.95);
+    this.scale = (b.r ?? BRUTE_R) / 0.95;
+    this.body.scale.setScalar(this.scale);
     this.bar.root.position.y = 3.1;
+    // the boss uses the big HUD bar instead
+    this.bar.root.visible = !b.boss;
     this.root.add(this.body, this.bar.root);
     this.root.position.set(b.x, 0, -b.z);
   }
@@ -64,9 +71,9 @@ export class BruteView {
     this.root.position.set(b.x, 0, -b.z);
     if (b.state === 'dead') {
       this.dying += dt;
-      const t = Math.min(1, this.dying / 0.45);
-      this.body.scale.setScalar((BRUTE_R / 0.95) * (1 - t * 0.6));
-      this.body.position.y = -t * 1.2;
+      const t = Math.min(1, this.dying / (b.boss ? 0.9 : 0.45));
+      this.body.scale.setScalar(this.scale * (1 - t * 0.6));
+      this.body.position.y = -t * 1.2 * this.scale;
       this.body.rotation.x = t * 0.9;
       this.bar.root.visible = false;
       if (t >= 1) {
@@ -78,15 +85,15 @@ export class BruteView {
     this.body.rotation.y = Math.atan2(-b.fx, b.fz);
     let lean = 0;
     let bob = 0;
-    if (b.state === 'walk') bob = Math.abs(Math.sin(time * 6)) * 0.12;
-    else if (b.state === 'windup') lean = -0.35 * (1 - Math.max(0, b.t) / 0.65);
+    if (b.state === 'walk') bob = Math.abs(Math.sin(time * (b.boss ? 3.5 : 6))) * 0.12 * this.scale;
+    else if (b.state === 'windup') lean = -0.35 * (1 - Math.max(0, b.t) / b.windup);
     else if (b.state === 'recover') lean = 0.3 * Math.max(0, b.t / 0.85);
     else bob = Math.sin(time * 2) * 0.04;
     this.body.rotation.x = lean;
     this.body.position.y = bob;
-    const f = b.hitT > 0 ? b.hitT * 8 : 0;
+    const f = b.hitT > 0 ? b.hitT * (b.boss ? 3 : 8) : 0;
     this.mat.emissive.setRGB(f, f, f);
-    this.bar.set(b.hp / b.maxHp);
+    if (!b.boss) this.bar.set(b.hp / b.maxHp);
   }
 
   dispose(): void {

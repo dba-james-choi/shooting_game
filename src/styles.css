@@ -53,6 +53,10 @@ body {
   display: none !important;
 }
 
+.icon-btn.hidden {
+  display: none !important;
+}
+
 /* ---------------------------------------------------------------- top bar */
 .topbar {
   position: absolute;
@@ -242,6 +246,7 @@ body {
   font-size: clamp(26px, 7vw, 44px);
   color: #ffe36b;
   -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
   text-shadow: 0 4px 0 rgba(10, 16, 48, 0.55);
   white-space: nowrap;
   animation: bannerIn 1.6s ease-out forwards;
@@ -335,6 +340,7 @@ body {
   font-size: clamp(40px, 12vw, 76px);
   color: #fff;
   -webkit-text-stroke: 3px var(--ink);
+  paint-order: stroke fill;
 }
 
 .logo .l2 {
@@ -408,10 +414,17 @@ body {
   }
 }
 
+.menu-open .topbar,
+.menu-open .bossbar {
+  display: none;
+}
+
 .result-title {
   font-family: var(--display);
   font-size: clamp(40px, 11vw, 72px);
-  -webkit-text-stroke: 3px var(--ink);
+  color: #fff;
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
   filter: drop-shadow(0 5px 0 rgba(10, 16, 48, 0.55));
 }
 
@@ -421,7 +434,7 @@ body {
 
 .result.lost .result-title {
   color: #ff8a95;
-  -webkit-text-stroke: 3px #3a0a14;
+  -webkit-text-stroke: 2px #3a0a14;
   filter: drop-shadow(0 5px 0 rgba(58, 10, 20, 0.6)) drop-shadow(0 0 18px rgba(255, 77, 94, 0.55));
 }
 
@@ -451,4 +464,302 @@ body {
 .result-stats b {
   font-family: var(--display);
   font-size: 26px;
+}
+
+/* ------------------------------------------------------------------ coins */
+.coin {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  vertical-align: -0.14em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff6b0 0 18%, #ffd23f 19% 55%, #e09a00 56% 100%);
+  box-shadow: inset 0 0 0 0.09em #b97800, 0 1px 0 rgba(0, 0, 0, 0.3);
+}
+
+.pill.coins {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 15px;
+}
+
+.pill.coins.big {
+  font-size: 18px;
+  padding: 6px 16px;
+}
+
+.pill.coins b {
+  font-family: var(--display);
+}
+
+/* ----------------------------------------------------------- icon buttons */
+.icon-btn {
+  pointer-events: auto;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  background: rgba(16, 22, 58, 0.6);
+  color: #fff;
+  font-family: var(--display);
+  font-size: 15px;
+  letter-spacing: -1px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+.icon-btn.sound {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: 12px;
+  font-size: 18px;
+  letter-spacing: 0;
+}
+
+.icon-btn.sound.off {
+  opacity: 0.7;
+}
+
+.overlay.pause .icon-btn.sound {
+  position: static;
+  margin-top: 6px;
+}
+
+/* --------------------------------------------------------------- boss bar */
+.bossbar {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(78vw, 520px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--display);
+  font-size: 15px;
+  color: #ffd1ff;
+  -webkit-text-stroke: 1px #2a0a3a;
+  animation: fadeIn 0.3s ease-out;
+}
+
+.bossbar .track {
+  flex: 1;
+  height: 16px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: rgba(42, 10, 58, 0.7);
+  overflow: hidden;
+}
+
+.bossbar .fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff3dd2, #8b2bff);
+  box-shadow: 0 0 12px rgba(255, 61, 210, 0.8);
+  transition: width 0.15s;
+}
+
+/* ------------------------------------------------------------------- menu */
+.overlay {
+  overflow-y: auto;
+}
+
+.start-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.shop {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: 520px;
+}
+
+.card {
+  pointer-events: auto;
+  width: 104px;
+  padding: 8px 6px 10px;
+  border-radius: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  background: linear-gradient(rgba(40, 56, 130, 0.85), rgba(20, 28, 74, 0.9));
+  color: #fff;
+  font-family: var(--font);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  box-shadow: 0 5px 0 rgba(8, 12, 40, 0.6);
+  transition: transform 0.08s;
+}
+
+.card:active {
+  transform: translateY(3px);
+}
+
+.card .icon svg {
+  width: 34px;
+  height: 34px;
+  display: block;
+}
+
+.card .name {
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.card .lvl {
+  font-family: var(--display);
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.card .eff {
+  font-size: 12px;
+  font-weight: 700;
+  color: #9fe2ff;
+  min-height: 16px;
+}
+
+.card .cost {
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(#ffe066, #ffab2e);
+  color: #4a2200;
+  font-family: var(--display);
+  font-size: 13px;
+}
+
+.card.disabled {
+  cursor: default;
+  filter: saturate(0.4) brightness(0.8);
+}
+
+.card.disabled .cost {
+  background: #5a5f78;
+  color: #d8dbea;
+}
+
+.card.bought {
+  animation: bought 0.35s ease-out;
+}
+
+@keyframes bought {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.12);
+    box-shadow: 0 0 22px rgba(255, 210, 63, 0.9);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* ----------------------------------------------------------------- result */
+.reward {
+  min-width: 250px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: rgba(16, 22, 58, 0.65);
+  border: 2px solid rgba(255, 215, 80, 0.5);
+}
+
+.reward .rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 2px 0;
+}
+
+.reward .rows b {
+  font-family: var(--display);
+}
+
+.reward .total {
+  margin-top: 6px;
+  font-family: var(--display);
+  font-size: 30px;
+  color: var(--gold);
+  -webkit-text-stroke: 1.5px #5a3000;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.result-stats {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.result-stats > div {
+  min-width: 92px;
+}
+
+.btn.secondary {
+  font-size: 20px;
+  padding: 10px 34px 12px;
+  background: linear-gradient(#8fc3ff, #3f7dff);
+  color: #fff;
+  text-shadow: 0 2px 0 rgba(0, 30, 90, 0.5);
+  box-shadow: 0 6px 0 #1d4bb8, 0 12px 26px rgba(0, 0, 0, 0.35);
+}
+
+.link-btn {
+  pointer-events: auto;
+  border: none;
+  background: none;
+  color: #dfe7ff;
+  font-family: var(--font);
+  font-weight: 800;
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 6px 10px;
+}
+
+/* -------------------------------------------------- small landscape phones */
+@media (max-height: 520px) {
+  .overlay {
+    gap: 8px;
+    padding: 10px;
+    justify-content: flex-start;
+  }
+  .logo {
+    flex-direction: row;
+    gap: 10px;
+  }
+  .logo .l1,
+  .logo .l2 {
+    font-size: 40px;
+  }
+  .tagline,
+  .controls {
+    display: none;
+  }
+  .card {
+    width: 96px;
+    padding: 6px 4px 8px;
+  }
+  .btn.play {
+    font-size: 26px;
+    padding: 10px 50px 12px;
+  }
+  .result-title {
+    font-size: 36px;
+  }
 }

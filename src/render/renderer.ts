@@ -51,6 +51,8 @@ export class GameRenderer {
   private readonly tmpV = new THREE.Vector3();
   private readonly color = new THREE.Color();
   pixelRatio = 1;
+  /** 2 = high, 1 = medium, 0 = low (fewer pixels, cheaper shadows). */
+  quality = 2;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -80,7 +82,8 @@ export class GameRenderer {
     const h = Math.max(1, window.innerHeight);
     this.width = w;
     this.height = h;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const maxRatio = this.quality === 2 ? 2 : this.quality === 1 ? 1.5 : 1;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, maxRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h, false);
     const aspect = w / h;
@@ -109,6 +112,19 @@ export class GameRenderer {
     this.lookAhead = camH / Math.tan(centerAngle) - camB;
     this.sparks.setViewport(h * this.pixelRatio, this.camera.fov);
     this.debris.setViewport(h * this.pixelRatio, this.camera.fov);
+  }
+
+  setQuality(q: number): void {
+    this.quality = Math.max(0, Math.min(2, Math.round(q)));
+    const size = this.quality === 2 ? 2048 : 1024;
+    const shadow = this.env.sun.shadow;
+    if (shadow.mapSize.x !== size) {
+      shadow.mapSize.set(size, size);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
+    for (const m of this.enemies.meshes) m.castShadow = this.quality > 0;
+    this.resize();
   }
 
   shake(amount: number): void {
@@ -157,8 +173,13 @@ export class GameRenderer {
     }
   }
 
-  /** Death debris and impact puffs from the sim's high-frequency buffers. */
+  /** Death debris, impact puffs and muzzle flashes from the sim's high-frequency counters. */
   consumeBuffers(sim: Sim): void {
+    const flashes = Math.min(sim.shotsFired, 8);
+    for (let k = 0; k < flashes && sim.count > 0; k++) {
+      const i = Math.floor(Math.random() * sim.count);
+      this.sparks.spawn(sim.sx[i] + 0.13, 0.56, -(sim.sz[i] + 0.6), 0, 0.3, -1.5, 0.06, 0.3, C_SPARK, 0, 0, 0.6);
+    }
     const n = sim.deathCount;
     if (n > 0) {
       const stride = Math.max(1, n / 160);

@@ -62,6 +62,12 @@ export const BRUTE_REACH = 1.6;
 export const BRUTE_SMASH_R = 2.0;
 export const BRUTE_COINS = 15;
 
+export const BOSS_R = 2.0;
+export const BOSS_SPEED = 0.95;
+export const BOSS_REACH = 2.4;
+export const BOSS_SMASH_R = 3.4;
+export const BOSS_COINS = 150;
+
 export const CAGE_HW = 1.0;
 export const CAGE_HD = 0.8;
 export const CAGE_X = LANE_HALF - 1.1;

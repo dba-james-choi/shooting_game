@@ -124,3 +124,28 @@ export function bruteGeometry(): THREE.BufferGeometry {
     { geo: cone(0.07, 0.25, 4), color: '#d9dee8', pos: [0.72, 1.25, -1.6], rot: [0, 0, 1.57] },
   ]);
 }
+
+/** Level boss: a crowned giant (same rig as the brute, scaled up by its view). */
+export function bossGeometry(): THREE.BufferGeometry {
+  return bake([
+    { geo: box(0.34, 0.6, 0.38), color: '#2a1240', pos: [-0.32, 0.3, 0] },
+    { geo: box(0.34, 0.6, 0.38), color: '#2a1240', pos: [0.32, 0.3, 0] },
+    { geo: ico(0.8, 1), color: '#4e1f7a', pos: [0, 1.25, 0], scale: [1.08, 0.98, 0.88] },
+    { geo: ico(0.52, 0), color: '#a78bfa', pos: [0, 1.15, -0.46], scale: [1, 0.9, 0.5] },
+    { geo: ico(0.44, 1), color: '#5b2590', pos: [0, 2.02, -0.1] },
+    { geo: cyl(0.4, 0.36, 0.22, 8), color: '#ffcc33', pos: [0, 2.42, -0.08] },
+    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [0, 2.66, -0.42] },
+    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [-0.3, 2.66, -0.25] },
+    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [0.3, 2.66, -0.25] },
+    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [-0.3, 2.66, 0.12] },
+    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [0.3, 2.66, 0.12] },
+    { geo: cone(0.13, 0.6, 5), color: '#f5f0ff', pos: [-0.4, 2.3, 0.02], rot: [0, 0, 0.9] },
+    { geo: cone(0.13, 0.6, 5), color: '#f5f0ff', pos: [0.4, 2.3, 0.02], rot: [0, 0, -0.9] },
+    { geo: new THREE.OctahedronGeometry(0.1), color: '#5ff3ff', pos: [-0.16, 2.06, -0.5] },
+    { geo: new THREE.OctahedronGeometry(0.1), color: '#5ff3ff', pos: [0.16, 2.06, -0.5] },
+    { geo: box(0.3, 0.9, 0.3), color: '#3d1760', pos: [-0.88, 1.25, -0.1], rot: [0.3, 0, 0.25] },
+    { geo: box(0.3, 0.9, 0.3), color: '#3d1760', pos: [0.88, 1.25, -0.25], rot: [0.9, 0, -0.2] },
+    { geo: cyl(0.07, 0.07, 2.2, 6), color: '#c9a227', pos: [1.0, 1.4, -0.95], rot: [1.25, 0, 0] },
+    { geo: new THREE.OctahedronGeometry(0.32), color: '#5ff3ff', pos: [1.0, 1.05, -2.0] },
+  ]);
+}

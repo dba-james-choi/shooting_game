@@ -101,3 +101,32 @@ describe('sim: barrels, brutes, cages', () => {
     expect(sim.stats.rescued).toBe(12);
   });
 });
+
+describe('sim: boss', () => {
+  const boss = { minions: 10, minionHp: 1, every: 1.5, speed: 3 };
+
+  it('spawns minion waves and blocks the finish until it dies', () => {
+    const sim = makeSim(emptyLevel(40, { brutes: [{ x: 0, z: 34, hp: 400, trigger: 0, boss }] }), { startSoldiers: 40 });
+    run(sim, 0, 3);
+    expect(sim.events.some((e) => e.type === 'bossSpawn')).toBe(true);
+    expect(sim.groups.length).toBeGreaterThan(0);
+    run(sim, 0, 60, (s) => s.state !== 'running');
+    expect(sim.brutes[0].state).toBe('dead');
+    expect(sim.state).toBe('won');
+  });
+
+  it('kills the remaining swarm when the boss falls', () => {
+    // the boss starts out of bullet range so its first wave spawns before it can be hurt
+    const sim = makeSim(emptyLevel(200, { brutes: [{ x: 0, z: 36, hp: 1e6, trigger: 0, boss: { ...boss, minions: 30, minionHp: 1000 } }] }), {
+      startSoldiers: 20,
+    });
+    run(sim, 0, 2, (s) => s.aliveEnemies > 0);
+    expect(sim.aliveEnemies).toBeGreaterThan(0);
+    // pull the boss into range with almost no hp left; its minions are still far ahead
+    sim.brutes[0].z = 14;
+    sim.brutes[0].hp = 0.5;
+    run(sim, 0, 2, (s) => s.brutes[0].state === 'dead');
+    expect(sim.events.some((e) => e.type === 'bossDie')).toBe(true);
+    expect(sim.aliveEnemies).toBe(0);
+  });
+});

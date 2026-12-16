@@ -5,6 +5,11 @@ import {
   BARREL_HP,
   BARREL_R,
   BEHIND_CULL,
+  BOSS_COINS,
+  BOSS_R,
+  BOSS_REACH,
+  BOSS_SMASH_R,
+  BOSS_SPEED,
   BRUTE_COINS,
   BRUTE_R,
   BRUTE_REACH,
@@ -36,6 +41,7 @@ import {
 import { formationShape, UNIT_OFFSETS, type FormationShape } from './formation';
 import { pushOutOfBox, segAabb, segCircle } from './geom';
 import type {
+  BossDef,
   CrateKind,
   EnemyKind,
   GateKind,
@@ -107,6 +113,14 @@ export interface Brute {
   /** Facing direction (unit). */
   fx: number;
   fz: number;
+  r: number;
+  reach: number;
+  smashR: number;
+  speed: number;
+  windup: number;
+  boss: BossDef | null;
+  /** Seconds until the next minion wave (boss only). */
+  spawnT: number;
 }
 
 export interface Barrel {
@@ -286,6 +300,13 @@ export class Sim {
         trigger: b.trigger,
         fx: 0,
         fz: -1,
+        r: b.boss ? BOSS_R : BRUTE_R,
+        reach: b.boss ? BOSS_REACH : BRUTE_REACH,
+        smashR: b.boss ? BOSS_SMASH_R : BRUTE_SMASH_R,
+        speed: b.boss ? BOSS_SPEED : BRUTE_SPEED,
+        windup: b.boss ? 0.95 : 0.65,
+        boss: b.boss ?? null,
+        spawnT: b.boss ? 1.5 : 0,
       }),
     );
     level.barrels.forEach((b, i) =>
@@ -403,8 +424,9 @@ export class Sim {
     if (this.threat) return true;
     for (const b of this.brutes) {
       if (b.state === 'dead' || b.state === 'idle') continue;
+      if (b.boss) return true;
       const d = b.z - this.cz;
-      if (d > -4 && d < HOLD_DIST) return true;
+      if (d > -4 && d < HOLD_DIST + b.r) return true;
     }
     return false;
   }
@@ -450,7 +472,7 @@ export class Sim {
         if (b.state === 'dead') continue;
         const bx = x - b.x;
         const bz = z - b.z;
-        const rr = BRUTE_R + SOLDIER_R;
+        const rr = b.r + SOLDIER_R;
         const d2 = bx * bx + bz * bz;
         if (d2 < rr * rr && d2 > 1e-6) {
           const dd = Math.sqrt(d2);
@@ -805,31 +827,40 @@ export class Sim {
           bz = this.sz[i];
         }
       }
-      const dist = Math.sqrt(best) - BRUTE_R;
+      const dist = Math.sqrt(best) - b.r;
       const dx = bx - b.x;
       const dz = bz - b.z;
       const dl = Math.hypot(dx, dz) || 1;
       b.fx = dx / dl;
       b.fz = dz / dl;
+      if (b.boss) {
+        b.spawnT -= dt;
+        if (b.spawnT <= 0) {
+          b.spawnT = b.boss.every;
+          this.spawnMinions(b, b.boss);
+        }
+      }
       if (b.state === 'walk') {
-        if (this.count > 0 && dist < BRUTE_REACH) {
+        if (this.count > 0 && dist < b.reach) {
           b.state = 'windup';
-          b.t = 0.65;
+          b.t = b.windup;
         } else {
-          b.x = clamp(b.x + b.fx * BRUTE_SPEED * dt, -LANE_HALF + BRUTE_R, LANE_HALF - BRUTE_R);
-          b.z += b.fz * BRUTE_SPEED * dt;
+          b.x = clamp(b.x + b.fx * b.speed * dt, -LANE_HALF + b.r, LANE_HALF - b.r);
+          b.z += b.fz * b.speed * dt;
         }
       } else if (b.state === 'windup') {
         b.t -= dt;
         if (b.t <= 0) {
-          const hx = b.x + b.fx * 1.0;
-          const hz = b.z + b.fz * 1.0;
+          // the blow lands just past the brute's reach, where the front soldiers stand
+          const off = b.r + b.reach * 0.6;
+          const hx = b.x + b.fx * off;
+          const hz = b.z + b.fz * off;
           const dead = this.deadSoldiers;
           dead.length = 0;
           for (let i = 0; i < this.count; i++) {
             const ddx = this.sx[i] - hx;
             const ddz = this.sz[i] - hz;
-            if (ddx * ddx + ddz * ddz < BRUTE_SMASH_R * BRUTE_SMASH_R) dead.push(i);
+            if (ddx * ddx + ddz * ddz < b.smashR * b.smashR) dead.push(i);
           }
           if (dead.length) this.removeDead(dead);
           this.emit('bruteSmash', hx, hz, dead.length, b.id, '');
@@ -840,8 +871,34 @@ export class Sim {
         b.t -= dt;
         if (b.t <= 0) b.state = 'walk';
       }
-      if (b.z < this.cz - BEHIND_CULL) b.state = 'dead';
+      if (!b.boss && b.z < this.cz - BEHIND_CULL) b.state = 'dead';
     }
+  }
+
+  /** Boss ability: a pack of minions pours out in front of it (runtime group). */
+  private spawnMinions(b: Brute, def: BossDef): void {
+    const n = Math.min(def.minions, MAX_ENEMIES - this.eCount);
+    if (n <= 0 || this.groups.length >= 65535) return;
+    const gi = this.groups.length;
+    const g: Group = { trigger: 0, z0: b.z - b.r - 4, z1: b.z, start: this.eCount, end: this.eCount + n, active: true, alive: n };
+    for (let k = 0; k < n; k++) {
+      const j = this.eCount++;
+      const kind: EnemyKind = this.rng.chance(0.3) ? 2 : 0;
+      const kr = ENEMY_KINDS[kind];
+      this.ex[j] = clamp(b.x + (this.rng.next() - 0.5) * 6, -LANE_HALF + kr.r, LANE_HALF - kr.r);
+      this.ez[j] = b.z - b.r - 0.6 - this.rng.next() * 3.5;
+      this.evx[j] = 0;
+      this.evz[j] = -def.speed;
+      this.ekind[j] = kind;
+      this.ehp[j] = def.minionHp * kr.hp;
+      this.espeed[j] = def.speed * kr.speed * (0.88 + this.rng.next() * 0.24);
+      this.estate[j] = 1;
+      this.egroup[j] = gi;
+      this.eflash[j] = 0;
+    }
+    this.aliveEnemies += n;
+    this.groups.push(g);
+    this.emit('bossSpawn', b.x, b.z, n, b.id, '');
   }
 
   private damageBrute(b: Brute, dmg: number): void {
@@ -851,8 +908,18 @@ export class Sim {
     if (b.hp > 0) return;
     b.state = 'dead';
     this.stats.kills++;
-    this.stats.coins += BRUTE_COINS;
-    this.emit('bruteDie', b.x, b.z, BRUTE_COINS, b.id, '');
+    if (b.boss) {
+      this.stats.coins += BOSS_COINS;
+      this.emit('bossDie', b.x, b.z, BOSS_COINS, b.id, '');
+      // the swarm breaks when its master falls
+      for (const g of this.groups) {
+        if (!g.active || g.alive === 0) continue;
+        for (let j = g.start; j < g.end; j++) if (this.estate[j] === 1) this.killEnemy(j, true);
+      }
+    } else {
+      this.stats.coins += BRUTE_COINS;
+      this.emit('bruteDie', b.x, b.z, BRUTE_COINS, b.id, '');
+    }
   }
 
   // ---------------------------------------------------------------- firing
@@ -964,8 +1031,8 @@ export class Sim {
       }
       for (let k = 0; k < this.brutes.length; k++) {
         const b = this.brutes[k];
-        if (b.state === 'dead' || Math.abs(b.z - z0) > 4) continue;
-        const t = segCircle(x0, z0, dx, dz, b.x, b.z, BRUTE_R + BULLET_R);
+        if (b.state === 'dead' || Math.abs(b.z - z0) > b.r + 3) continue;
+        const t = segCircle(x0, z0, dx, dz, b.x, b.z, b.r + BULLET_R);
         if (t >= 0 && t < bestT) {
           bestT = t;
           hitType = 5;
@@ -1148,7 +1215,7 @@ export class Sim {
     }
     for (const b of this.brutes) {
       if (b.state === 'dead') continue;
-      if (Math.hypot(b.x - x, b.z - z) < EXPLOSION_R + BRUTE_R) this.damageBrute(b, 30);
+      if (Math.hypot(b.x - x, b.z - z) < EXPLOSION_R + b.r) this.damageBrute(b, 30);
     }
     for (const b of this.barrels) {
       if (!b.alive || b.fuse >= 0) continue;
@@ -1209,7 +1276,7 @@ export class Sim {
     if (this.count <= 0) {
       this.state = 'lost';
       this.emit('lose', this.cx, this.cz, 0, -1, '');
-    } else if (this.cz >= this.level.length) {
+    } else if (this.cz >= this.level.length && !this.brutes.some((b) => b.boss && b.state !== 'dead')) {
       this.state = 'won';
       this.emit('win', this.cx, this.cz, this.count, -1, '');
     }

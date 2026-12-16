@@ -53,11 +53,21 @@ export interface BarrelDef {
   z: number;
 }
 
+export interface BossDef {
+  /** Minions spawned per wave, their hp and the seconds between waves. */
+  minions: number;
+  minionHp: number;
+  every: number;
+  speed: number;
+}
+
 export interface BruteDef {
   x: number;
   z: number;
   hp: number;
   trigger: number;
+  /** Present for the level boss (a giant brute that spawns minions). */
+  boss?: BossDef;
 }
 
 export interface CageDef {
@@ -106,6 +116,8 @@ export type SimEventType =
   | 'explode'
   | 'bruteSmash'
   | 'bruteDie'
+  | 'bossDie'
+  | 'bossSpawn'
   | 'cageBreak'
   | 'wave'
   | 'win'

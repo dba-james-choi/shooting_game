@@ -1,5 +1,7 @@
+import { haptic, Sfx } from './audio/sfx';
+import { buyUpgrade, levelReward, loadSave, simConfig, storeSave, type SaveData, type UpgradeId } from './meta';
 import { botTarget } from './sim/bot';
-import { BASE_DAMAGE, BASE_FIRE_RATE, LANE_HALF } from './sim/constants';
+import { LANE_HALF } from './sim/constants';
 import { generateLevel } from './sim/level';
 import { Sim } from './sim/sim';
 import type { SimEvent } from './sim/types';
@@ -7,34 +9,7 @@ import { GameRenderer } from './render/renderer';
 import { Hud } from './ui/hud';
 import { Input } from './ui/input';
 
-type Mode = 'menu' | 'playing' | 'result';
-
-const SAVE_KEY = 'bridge-blitz-save-v1';
-
-interface SaveData {
-  level: number;
-}
-
-function loadSave(): SaveData {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) {
-      const d = JSON.parse(raw) as Partial<SaveData>;
-      return { level: Math.max(1, Math.floor(Number(d.level) || 1)) };
-    }
-  } catch {
-    /* storage unavailable */
-  }
-  return { level: 1 };
-}
-
-function storeSave(d: SaveData): void {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(d));
-  } catch {
-    /* storage unavailable */
-  }
-}
+export type Mode = 'menu' | 'playing' | 'paused' | 'result';
 
 const POWERUP_TEXT: Record<string, string> = {
   rate: 'RAPID FIRE!',
@@ -42,21 +17,27 @@ const POWERUP_TEXT: Record<string, string> = {
   multi: 'MULTI SHOT!',
 };
 
-/** Top-level orchestrator: game loop, mode switching, wiring sim <-> renderer <-> HUD. */
+/** Top-level orchestrator: game loop, mode switching, wiring sim <-> renderer <-> HUD <-> audio. */
 export class Game {
   readonly renderer: GameRenderer;
   readonly hud: Hud;
   readonly input: Input;
+  readonly sfx = new Sfx();
   sim!: Sim;
   mode: Mode = 'menu';
-  private save: SaveData;
+  save: SaveData;
+  /** When true the built-in bot steers (debug / attract mode: `?auto=1`). */
+  autopilot = false;
   private time = 0;
   private last = 0;
   private resultDelay = -1;
   private pendingResult: boolean | null = null;
   private hintShown = false;
-  /** When true the built-in bot steers (debug / attract mode: `?auto=1`). */
-  autopilot = false;
+  private readonly forcedLevel: number;
+  // adaptive quality
+  private perfAcc = 0;
+  private perfFrames = 0;
+  private perfSlow = 0;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, inputRoot: HTMLElement) {
     this.renderer = new GameRenderer(canvas);
@@ -64,28 +45,72 @@ export class Game {
     this.input = new Input(inputRoot);
     this.save = loadSave();
     const params = new URLSearchParams(location.search);
-    const forced = Number(params.get('level'));
-    if (forced >= 1) this.save.level = Math.floor(forced);
+    this.forcedLevel = Math.floor(Number(params.get('level')) || 0);
+    if (this.forcedLevel >= 1) this.save.level = this.forcedLevel;
     this.autopilot = params.get('auto') === '1';
+    const q = params.get('quality');
+    if (q === 'low') this.renderer.setQuality(0);
+    else if (q === 'medium') this.renderer.setQuality(1);
+    this.sfx.setMuted(this.save.muted);
+    this.hud.setMuted(this.save.muted);
+    this.bindUi();
+  }
 
-    this.hud.onPlay = () => this.play();
-    // progress is saved the moment a level is won, so "next" just loads the saved level
-    this.hud.onNext = () => {
+  private bindUi(): void {
+    const hud = this.hud;
+    hud.onPlay = () => {
+      this.sfx.unlock();
+      this.sfx.click();
+      this.play();
+    };
+    hud.onNext = () => {
+      this.sfx.click();
       this.loadLevel(this.save.level);
       this.play();
     };
-    this.hud.onRetry = () => {
+    hud.onRetry = () => {
+      this.sfx.click();
       this.loadLevel(this.save.level);
       this.play();
     };
+    hud.onMenu = () => {
+      this.sfx.click();
+      this.toMenu();
+    };
+    hud.onPause = () => this.pause();
+    hud.onResume = () => this.resume();
+    hud.onRestart = () => {
+      this.sfx.click();
+      this.loadLevel(this.sim.level.index);
+      this.play();
+    };
+    hud.onToggleSound = () => {
+      this.sfx.unlock();
+      this.save.muted = !this.save.muted;
+      this.sfx.setMuted(this.save.muted);
+      hud.setMuted(this.save.muted);
+      storeSave(this.save);
+      this.sfx.click();
+    };
+    hud.onBuy = (id) => this.buy(id);
+
     window.addEventListener('resize', () => this.renderer.resize());
     window.addEventListener('keydown', (e) => {
-      if (e.code !== 'Space' && e.code !== 'Enter') return;
       if (e.repeat) return;
-      if (this.mode === 'menu' || (this.mode === 'result' && this.pendingResult === null)) {
-        if (this.hud.confirm()) e.preventDefault();
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (this.mode === 'playing') this.pause();
+        else if (this.mode === 'paused') this.resume();
+        return;
       }
+      if (e.code !== 'Space' && e.code !== 'Enter') return;
+      if (this.mode === 'playing' || (this.mode === 'result' && this.pendingResult !== null)) return;
+      this.sfx.unlock();
+      if (this.hud.confirm()) e.preventDefault();
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.mode === 'playing') this.pause();
+    });
+    window.addEventListener('pointerdown', () => this.sfx.unlock(), { once: true });
   }
 
   get level(): number {
@@ -93,20 +118,29 @@ export class Game {
   }
 
   start(): void {
-    this.loadLevel(this.save.level);
-    this.hud.showStart(this.save.level);
+    this.toMenu();
     requestAnimationFrame(this.tick);
+  }
+
+  toMenu(): void {
+    this.loadLevel(this.save.level);
+    this.hud.renderShop(this.save);
+    this.hud.setCoins(this.save.coins);
+    this.hud.showStart(this.save.level);
+    this.sfx.resume();
   }
 
   loadLevel(n: number): void {
     const def = generateLevel(n);
-    this.sim = new Sim(def, { startSoldiers: 5, fireRate: BASE_FIRE_RATE, damage: BASE_DAMAGE }, n * 31 + 7);
+    this.sim = new Sim(def, simConfig(this.save), n * 31 + 7);
     this.renderer.setSim(this.sim);
     this.input.reset();
     this.input.enabled = false;
     this.hud.setLevel(n);
     this.hud.hideResult();
+    this.hud.hidePause();
     this.hud.showHint(false);
+    this.hud.setBoss(null);
     this.hud.clearFx();
     this.resultDelay = -1;
     this.pendingResult = null;
@@ -117,26 +151,60 @@ export class Game {
     if (this.mode === 'playing') return;
     this.hud.hideStart();
     this.hud.hideResult();
+    this.hud.hidePause();
     this.mode = 'playing';
     this.input.enabled = true;
-    if (!this.hintShown && this.save.level === 1) {
+    this.hud.banner(this.sim.level.boss ? `LEVEL ${this.sim.level.index} · BOSS!` : `LEVEL ${this.sim.level.index}`);
+    if (!this.hintShown && this.sim.level.index === 1) {
       this.hintShown = true;
       this.hud.showHint(true);
     }
   }
 
+  pause(): void {
+    if (this.mode !== 'playing') return;
+    this.mode = 'paused';
+    this.input.enabled = false;
+    this.hud.showPause();
+    this.sfx.suspend();
+  }
+
+  resume(): void {
+    if (this.mode !== 'paused') return;
+    this.sfx.unlock();
+    this.hud.hidePause();
+    this.mode = 'playing';
+    this.input.enabled = true;
+    this.input.reset(this.sim.cx);
+  }
+
+  private buy(id: UpgradeId): void {
+    if (!buyUpgrade(this.save, id)) return;
+    this.sfx.unlock();
+    this.sfx.coin();
+    storeSave(this.save);
+    this.hud.renderShop(this.save);
+    this.hud.flashCard(id);
+    this.hud.setCoins(this.save.coins);
+    // rebuild the preview so the new start squad is visible right away
+    this.loadLevel(this.save.level);
+  }
+
   private readonly tick = (now: number): void => {
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 1 / 60;
     this.last = now;
-    this.time += dt;
-    this.update(dt);
+    if (dt > 0) {
+      this.time += dt;
+      this.update(dt);
+      this.trackPerformance(dt);
+    }
     requestAnimationFrame(this.tick);
   };
 
   /** Advances the game by dt seconds (also used by automated tests). */
   update(dt: number): void {
     const sim = this.sim;
-    if (this.mode !== 'menu') {
+    if (this.mode === 'playing' || this.mode === 'result') {
       this.input.worldPerPx = ((LANE_HALF * 2) / this.renderer.lanePixelWidth(sim)) * 1.2;
       const steps = Math.max(1, Math.ceil(dt * 60 - 0.01));
       const h = dt / steps;
@@ -148,6 +216,8 @@ export class Game {
       if (this.input.dragging || Math.abs(this.input.targetX) > 0.5) this.hud.showHint(false);
     }
     this.processEvents(sim.events);
+    this.sfx.shots(sim.shotsFired);
+    this.sfx.kills(sim.deathCount);
     this.renderer.consumeBuffers(sim);
     sim.events.length = 0;
     sim.deathCount = 0;
@@ -158,18 +228,10 @@ export class Game {
 
     if (this.resultDelay >= 0) {
       this.resultDelay -= dt;
-      if (this.resultDelay < 0 && this.pendingResult !== null) {
-        this.hud.showResult({
-          won: this.pendingResult,
-          level: sim.level.index,
-          survivors: sim.count,
-          crates: sim.stats.cratesBroken,
-        });
-        this.pendingResult = null;
-      }
+      if (this.resultDelay < 0 && this.pendingResult !== null) this.showResult(this.pendingResult);
     }
 
-    this.renderer.frame(sim, dt, this.time);
+    this.renderer.frame(sim, this.mode === 'paused' ? 0 : dt, this.time);
     this.updateHud();
   }
 
@@ -191,62 +253,123 @@ export class Game {
     }
   }
 
+  private finishLevel(won: boolean): void {
+    const sim = this.sim;
+    this.mode = 'result';
+    this.input.enabled = false;
+    this.pendingResult = won;
+    this.resultDelay = won ? 1.3 : 1.0;
+    this.hud.showHint(false);
+    const reward = levelReward(sim.level.index, won, sim.stats.coins, sim.count);
+    this.save.coins += reward.total;
+    if (won) {
+      this.save.level = sim.level.index + 1;
+      this.save.best = Math.max(this.save.best, this.save.level);
+    }
+    storeSave(this.save);
+    this.lastReward = reward;
+  }
+
+  private lastReward = levelReward(1, false, 0, 0);
+
+  private showResult(won: boolean): void {
+    const sim = this.sim;
+    this.hud.showResult({
+      won,
+      level: sim.level.index,
+      survivors: sim.count,
+      kills: sim.stats.kills,
+      reward: this.lastReward,
+    });
+    this.hud.setCoins(this.save.coins);
+    this.hud.renderShop(this.save);
+    this.pendingResult = null;
+  }
+
   private processEvents(events: readonly SimEvent[]): void {
     if (events.length === 0) return;
     this.renderer.handleEvents(events);
+    let soldierDeaths = 0;
     for (const e of events) {
       switch (e.type) {
+        case 'crateBreak':
+          this.sfx.crate();
+          break;
         case 'join': {
-          if (e.value <= 0 || e.tag === 'cage') break;
+          if (e.value <= 0) break;
+          this.sfx.join();
+          if (e.tag === 'cage') break;
           const p = this.renderer.project(e.x, 1.4, e.z);
           if (p.visible) this.hud.floatText(`+${e.value}`, p.x, p.y, 'blue');
           break;
         }
         case 'powerup': {
+          this.sfx.powerup();
           const p = this.renderer.project(e.x, 1.6, e.z);
           if (p.visible) this.hud.floatText(POWERUP_TEXT[e.tag] ?? 'POWER UP!', p.x, p.y, 'gold big');
           break;
         }
         case 'cageBreak': {
+          this.sfx.powerup();
           const p = this.renderer.project(e.x, 2.4, e.z);
           if (p.visible) this.hud.floatText(`+${e.value} 구출!`, p.x, p.y, 'green big');
           break;
         }
+        case 'gatePass': {
+          this.sfx.gate(e.value >= 0);
+          const p = this.renderer.project(e.x, 2.2, e.z);
+          const txt = e.value >= 0 ? `+${e.value}` : `${e.value}`;
+          if (p.visible) this.hud.floatText(txt, p.x, p.y, e.value >= 0 ? 'blue big' : 'red big');
+          if (e.value < 0) haptic(40);
+          break;
+        }
+        case 'soldierDie':
+          soldierDeaths++;
+          break;
+        case 'explode':
+          this.sfx.explode();
+          haptic(35);
+          break;
+        case 'bruteSmash':
+          this.sfx.smash();
+          haptic(60);
+          break;
         case 'bruteDie': {
+          this.sfx.explode();
           const p = this.renderer.project(e.x, 2.6, e.z);
           if (p.visible) this.hud.floatText('KO!', p.x, p.y, 'gold big');
           break;
         }
-        case 'wave':
-          this.hud.banner(e.value >= 400 ? '대군이 몰려온다!' : '적 출현!');
+        case 'bossSpawn':
+          this.sfx.bossRoar();
           break;
-        case 'gatePass': {
-          const p = this.renderer.project(e.x, 2.2, e.z);
-          const txt = e.value >= 0 ? `+${e.value}` : `${e.value}`;
-          if (p.visible) this.hud.floatText(txt, p.x, p.y, e.value >= 0 ? 'blue big' : 'red big');
+        case 'bossDie': {
+          this.sfx.explode();
+          this.sfx.win();
+          haptic(120);
+          this.renderer.shake(1);
+          this.hud.banner('BOSS 격파!');
           break;
         }
+        case 'wave':
+          this.sfx.wave();
+          this.hud.banner(e.value >= 400 ? '대군이 몰려온다!' : '적 출현!');
+          break;
         case 'win':
-          this.mode = 'result';
-          this.input.enabled = false;
-          this.pendingResult = true;
-          this.resultDelay = 1.2;
-          this.hud.showHint(false);
-          this.save.level = this.sim.level.index + 1;
-          storeSave(this.save);
+          this.sfx.win();
+          this.finishLevel(true);
           break;
         case 'lose':
-          this.mode = 'result';
-          this.input.enabled = false;
-          this.pendingResult = false;
-          this.resultDelay = 1.0;
-          this.hud.showHint(false);
+          this.sfx.lose();
+          haptic(150);
           this.renderer.shake(0.6);
+          this.finishLevel(false);
           break;
         default:
           break;
       }
     }
+    if (soldierDeaths) this.sfx.soldierDown(soldierDeaths);
   }
 
   private updateHud(): void {
@@ -255,5 +378,28 @@ export class Game {
     const front = sim.cz + sim.shape.halfDepth * 0.2;
     const p = this.renderer.project(sim.cx, 1.9, front);
     this.hud.setCount(sim.count, p.x, p.y, p.visible);
+    if (this.mode === 'playing') this.hud.setCoins(this.save.coins + Math.round(sim.stats.coins * 0.15));
+    let boss: number | null = null;
+    for (const b of sim.brutes) {
+      if (b.boss && b.state !== 'idle' && b.state !== 'dead') boss = b.hp / b.maxHp;
+    }
+    this.hud.setBoss(boss);
+  }
+
+  /** Drops render quality when frames are consistently slow (mobile GPUs). */
+  private trackPerformance(dt: number): void {
+    if (this.mode !== 'playing') return;
+    this.perfAcc += dt;
+    this.perfFrames++;
+    if (this.perfAcc < 2) return;
+    const avg = this.perfAcc / this.perfFrames;
+    this.perfAcc = 0;
+    this.perfFrames = 0;
+    if (avg > 1 / 42) this.perfSlow++;
+    else this.perfSlow = 0;
+    if (this.perfSlow >= 2 && this.renderer.quality > 0) {
+      this.renderer.setQuality(this.renderer.quality - 1);
+      this.perfSlow = 0;
+    }
   }
 }
