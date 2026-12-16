@@ -6,3 +6,4 @@ coverage/
 .vite/
 qa-artifacts/
 balance-report.txt
+progression-report.txt

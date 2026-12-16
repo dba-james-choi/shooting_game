@@ -1,5 +1,8 @@
 import { BASE_DAMAGE, BASE_FIRE_RATE } from './sim/constants';
 import type { SimConfig } from './sim/types';
+import { damageMul, rateMul, startSoldiers } from './sim/upgrades';
+
+export { damageMul, rateMul, startSoldiers };
 
 export type UpgradeId = 'squad' | 'rate' | 'power';
 
@@ -40,9 +43,6 @@ export const UPGRADES: UpgradeDef[] = [
   },
 ];
 
-export const startSoldiers = (l: number): number => 5 + 2 * l;
-export const rateMul = (l: number): number => 1 + 0.08 * l;
-export const damageMul = (l: number): number => 1 + 0.1 * l;
 
 export interface SaveData {
   v: 1;

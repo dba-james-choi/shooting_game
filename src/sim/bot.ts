@@ -98,3 +98,43 @@ export function botTarget(sim: Sim): number {
   }
   return cx;
 }
+
+/**
+ * A less-than-perfect autopilot: it re-plans only every few hundred ms (reaction time) and
+ * aims with some noise. skill = 1 behaves like `botTarget`; ~0.5 approximates a casual player.
+ */
+export function createBot(skill: number, seed = 1): (sim: Sim) => number {
+  let s = seed >>> 0 || 1;
+  const rand = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const k = Math.max(0, Math.min(1, skill));
+  let target = 0;
+  let timer = 0;
+  let lastT = -1;
+  /** Per-gate decision (made once): true = this player takes the wrong side. */
+  const flipped = new Map<number, boolean>();
+  return (sim: Sim) => {
+    const dt = lastT < 0 ? 0 : sim.time - lastT;
+    lastT = sim.time;
+    timer -= dt;
+    if (timer <= 0) {
+      timer = (0.05 + (1 - k) * 0.55) * (0.5 + rand());
+      // casual players sometimes just don't steer for a moment
+      if (rand() < (1 - k) * 0.45) {
+        target = sim.cx;
+        return target;
+      }
+      target = botTarget(sim) + (rand() - 0.5) * 2 * (1 - k) * 1.8;
+      // ...and sometimes take the wrong gate
+      for (const g of sim.gates) {
+        if (g.passed || g.z - sim.cz > 9) continue;
+        if (!flipped.has(g.id)) flipped.set(g.id, rand() < (1 - k) * 0.3);
+        if (flipped.get(g.id)) target = -target;
+        break;
+      }
+    }
+    return target;
+  };
+}

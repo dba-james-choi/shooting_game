@@ -1,7 +1,8 @@
 import { clamp } from '../core/math';
 import { Rng, hashInt } from '../core/rng';
-import { BASE_FIRE_RATE, CAGE_X, CRATE_HW, CRATE_X, ENEMY_KINDS, LANE_HALF, MAX_ENEMIES } from './constants';
+import { BASE_FIRE_RATE, CAGE_X, CRATE_HW, CRATE_X, ENEMY_KINDS, LANE_HALF, MAX_ENEMIES, MAX_SOLDIERS } from './constants';
 import type { CrateKind, GateSideDef, LevelDef, PackDef } from './types';
+import { damageMul, expectedUpgrades, rateMul, startSoldiers } from './upgrades';
 
 type Beat = 'crates' | 'gate' | 'pack' | 'cage' | 'brute' | 'barrels';
 
@@ -27,9 +28,6 @@ export function difficulty(index: number): Difficulty {
   };
 }
 
-/** Baseline squad size the generator assumes at the start (no upgrades). */
-export const BASE_SQUAD = 5;
-
 /**
  * Generation context. `squad` is the squad size a decent player is expected to have at the
  * current point of the level; enemy groups are sized relative to it so difficulty stays smooth.
@@ -41,6 +39,10 @@ interface Ctx {
   squad: number;
   gates: number;
   tune: Tuning;
+  /** Damage per second of one expected soldier (fire rate x damage with expected upgrades). */
+  fire: number;
+  /** Expected starting squad. */
+  base: number;
 }
 
 /** Balancing knobs (exposed so tests can scan them). */
@@ -64,9 +66,9 @@ export const DEFAULT_TUNING: Tuning = {
   packGrow: 0.3,
   hordeBase: 8,
   hordeGrow: 1,
-  packPressure: 0.5,
-  hordePressure: 0.85,
-  pressureGrow: 0.035,
+  packPressure: 0.32,
+  hordePressure: 0.5,
+  pressureGrow: 0.02,
 };
 
 const packRatio = (ctx: Ctx) => ctx.tune.packBase + ctx.tune.packGrow * ctx.D.d;
@@ -93,7 +95,10 @@ export function generateLevel(index: number, tuning: Partial<Tuning> = {}): Leve
     boss: index % 5 === 0,
   };
   const tune = { ...DEFAULT_TUNING, ...tuning };
-  const ctx: Ctx = { rng, D, budget: MAX_ENEMIES - 200, squad: BASE_SQUAD, gates: 0, tune };
+  const u = expectedUpgrades(index);
+  const base = startSoldiers(u);
+  const fire = BASE_FIRE_RATE * rateMul(u) * damageMul(u);
+  const ctx: Ctx = { rng, D, budget: MAX_ENEMIES - 200, squad: base, gates: 0, tune, fire, base };
 
   lvl.sections = [];
   let z = 14;
@@ -158,7 +163,7 @@ function planBeats(index: number, rng: Rng): Beat[] {
  * damage spent on its crate (2.5 shots/s baseline). Deeper crates in a column cost more.
  */
 function crateHp(ctx: Ctx, value: number, i: number, payback = 2 + 0.3 * ctx.D.d): number {
-  return Math.max(2, Math.round(value * BASE_FIRE_RATE * payback * (1 + 0.08 * i)));
+  return Math.max(2, Math.round(value * ctx.fire * payback * (1 + 0.08 * i)));
 }
 
 /** Crate rewards grow with the expected squad so late-game crates still matter (+1, +2, +3...). */
@@ -181,7 +186,7 @@ function enemyHp(ctx: Ctx, lineDensity: number, pressure: number): number {
   const D = ctx.D;
   const arrival = lineDensity * D.speed * 1.4; // enemies/s reaching a halted squad (charging)
   const avgMul = 1 + D.armored * (ENEMY_KINDS[1].hp - 1) + D.runners * (ENEMY_KINDS[2].hp - 1);
-  const dps = (ctx.squad * BASE_FIRE_RATE) / avgMul; // damage/s the expected squad deals (per base-hp unit)
+  const dps = (ctx.squad * ctx.fire) / avgMul; // damage/s the expected squad deals (per base-hp unit)
   // kill rate = dps / hp; pressure = arrival / kill rate  =>  hp = pressure * dps / arrival
   const hp = (pressure * dps) / arrival;
   return Math.max(D.hp, Math.round(hp * 10) / 10);
@@ -218,8 +223,10 @@ function pack(
   };
 }
 
-const packP = (ctx: Ctx) => ctx.tune.packPressure + ctx.tune.pressureGrow * ctx.D.d;
-const hordeP = (ctx: Ctx) => ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d;
+// Pressure is relative to the squad's *nominal* dps; real fire is ~65% efficient (misses, overkill,
+// back rows), so values well below 1 already make swarms reach the squad.
+const packP = (ctx: Ctx) => Math.min(0.6, ctx.tune.packPressure + ctx.tune.pressureGrow * 0.75 * ctx.D.d);
+const hordeP = (ctx: Ctx) => Math.min(0.85, ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d);
 
 /** A column of +N crates (sometimes on both sides) with an optional power-up and an optional pack. */
 function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback?: number): number {
@@ -241,7 +248,7 @@ function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback
       lvl.crates.push({ x: side * CRATE_X, z: cz, kind: 'soldier', value, hp });
     }
   }
-  ctx.squad += gain * (both ? 1.4 : 0.85);
+  setSquad(ctx, ctx.squad + gain * (both ? 1.4 : 0.85));
   const end = z + 2 + n * spacing;
   if (rng.chance(0.55)) {
     const kinds: CrateKind[] = ['rate', 'rate', 'power', 'power', 'multi'];
@@ -252,45 +259,52 @@ function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback
   if (withPack && D.d >= 1) {
     const count = take(ctx, ctx.squad * packRatio(ctx) * 0.35);
     if (count > 0) lvl.packs.push(pack(ctx, both ? 0 : -side * 1.8, z + ENGAGE, z + 2, count, packP(ctx) * 0.8, 4.5));
-    ctx.squad -= count * 0.03;
+    setSquad(ctx, ctx.squad - count * 0.03);
   }
   return end + 14;
 }
 
 function gates(lvl: LevelDef, z: number, ctx: Ctx): number {
-  const { rng, D } = ctx;
-  const d = D.d;
-  const perHit = Math.round(4 + 1.5 * d);
-  const k = Math.pow(1.2, d * 0.6);
-  const grow = Math.round((6 + 3 * d) * k);
+  const { rng } = ctx;
+  // Gate values are fractions of the expected squad: a wrong pick hurts but rarely wipes the squad.
+  const S = ctx.squad;
+  const grow = Math.max(3, Math.round(S * 0.5));
+  const perHit = Math.max(1, Math.round(8 * ctx.fire)); // ~4 s of expected fire to max a gate out
+  const r = (f: number) => Math.max(1, Math.round(S * f));
   const add = (value: number): GateSideDef => ({ kind: 'add', value, perHit, max: Math.max(value, 0) + grow });
   const mul = (value: number): GateSideDef => ({ kind: 'mul', value, perHit: 0, max: value });
   const first = ctx.gates++ === 0;
-  const templates: Array<() => [GateSideDef, GateSideDef]> = first
-    ? [
-        () => [add(Math.round((rng.int(3, 6) + d * 2) * k)), mul(2)],
-        () => [mul(2), add(-Math.round((rng.int(5, 9) + d * 3) * k))],
-      ]
+  const friendly = first && ctx.D.d <= 1;
+  const templates: Array<() => [GateSideDef, GateSideDef]> = friendly
+    ? [() => [add(r(0.5)), mul(2)]]
+    : first
+    ? [() => [add(r(0.5)), mul(2)], () => [mul(2), add(-r(0.5))]]
     : [
-        () => [add(-Math.round((rng.int(4, 8) + d * 3) * k)), add(Math.round((rng.int(2, 5) + d) * k))],
-        () => [add(Math.round((rng.int(1, 4) + d) * k)), add(Math.round((rng.int(1, 4) + d) * k))],
-        () => [add(-Math.round((rng.int(8, 14) + d * 3) * k)), add(-Math.round((rng.int(2, 5) + d) * k))],
+        () => [add(-r(0.4)), add(r(0.3))],
+        () => [add(r(0.2)), add(r(0.3))],
+        () => [add(-r(0.6)), add(-r(0.25))],
       ];
   let [a, b] = rng.pick(templates)();
   if (rng.chance(0.5)) [a, b] = [b, a];
   const gz = z + 18;
   lvl.gates.push({ z: gz, left: a, right: b });
+  // players rarely have time to shoot a gate all the way up while crates and enemies compete
   const outcome = (g: GateSideDef) =>
-    g.kind === 'mul' ? ctx.squad * (g.value - 1) : Math.min(g.max, g.value + (g.max - g.value) * 0.85);
-  ctx.squad = Math.max(BASE_SQUAD, ctx.squad + Math.max(outcome(a), outcome(b)));
+    g.kind === 'mul' ? S * (g.value - 1) : Math.min(g.max, g.value + (g.max - g.value) * 0.2);
+  setSquad(ctx, S + Math.max(outcome(a), outcome(b)));
   return gz + 6;
+}
+
+/** Updates the expected squad, keeping it inside what the sim allows. */
+function setSquad(ctx: Ctx, v: number): void {
+  ctx.squad = Math.min(MAX_SOLDIERS * 0.9, Math.max(ctx.base, v));
 }
 
 function sideCrates(lvl: LevelDef, ctx: Ctx, side: number, z: number, n: number): void {
   for (let i = 0; i < n; i++) {
     const value = crateValue(ctx, i);
     lvl.crates.push({ x: side * CRATE_X, z: z + i * 2.4, kind: 'soldier', value, hp: crateHp(ctx, value, i) });
-    ctx.squad += value;
+    setSquad(ctx, ctx.squad + value);
   }
 }
 
@@ -308,7 +322,7 @@ function packBeat(lvl: LevelDef, z: number, ctx: Ctx, barrels: boolean): number 
     }
     lvl.barrels.push({ x: p.x, z: p.z + p.l * 0.5 });
   }
-  ctx.squad = Math.max(BASE_SQUAD, ctx.squad - count * 0.02);
+  setSquad(ctx, ctx.squad - count * 0.02);
   return p.z + p.l + 6;
 }
 
@@ -316,7 +330,7 @@ function cageBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const { rng, D } = ctx;
   const side = rng.sign();
   const value = Math.max(4, Math.round(ctx.squad * 0.4));
-  lvl.cages.push({ x: side * CAGE_X, z: z + 14, value, hp: Math.round(value * (2.5 + 0.5 * D.d) + 6) });
+  lvl.cages.push({ x: side * CAGE_X, z: z + 14, value, hp: Math.round((value * (1 + 0.2 * D.d) + 2.5) * ctx.fire) });
   const count = take(ctx, ctx.squad * packRatio(ctx) * 0.7);
   let end = z + 30;
   if (count > 0) {
@@ -324,37 +338,37 @@ function cageBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
     lvl.packs.push(p);
     end = p.z + p.l + 6;
   }
-  ctx.squad += value - count * 0.02;
+  setSquad(ctx, ctx.squad + value - count * 0.02);
   return end;
 }
 
 function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const { rng, D } = ctx;
   const nb = D.d >= 7 ? 2 : 1;
-  const hp = Math.round(ctx.squad * (2.5 + 0.3 * D.d) + 20);
+  const hp = Math.round((ctx.squad * (0.8 + 0.05 * D.d) + 8) * ctx.fire);
   for (let i = 0; i < nb; i++) {
     lvl.brutes.push({ x: nb === 1 ? rng.range(-2, 2) : i === 0 ? -2.4 : 2.4, z: z + ENGAGE - 2 + i * 3, hp, trigger: z });
   }
   const count = take(ctx, ctx.squad * packRatio(ctx) * 0.5);
   if (count > 0) lvl.packs.push(pack(ctx, 0, z + ENGAGE + 2, z, count, packP(ctx) * 0.8));
   sideCrates(lvl, ctx, rng.sign(), z + 2, 5);
-  ctx.squad = Math.max(BASE_SQUAD, ctx.squad - nb * 2 - count * 0.02);
+  setSquad(ctx, ctx.squad - nb * 2 - count * 0.02);
   return z + ENGAGE + 16;
 }
 
 /** Boss arena: a giant that spawns minion waves; a crate column on each side to keep growing. */
 function bossBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const { D } = ctx;
-  const dps = ctx.squad * BASE_FIRE_RATE;
-  const fight = 14 + 0.6 * D.d; // seconds of the expected squad's full fire
-  const minions = Math.max(12, Math.round(ctx.squad * 0.45));
-  const minionHp = Math.max(1, Math.round(enemyHp(ctx, 8, 0.6 + 0.02 * D.d) * 10) / 10);
+  const dps = ctx.squad * ctx.fire;
+  const fight = 12 + 0.4 * D.d; // seconds of the expected squad's full fire
+  const minions = Math.max(12, Math.round(ctx.squad * 0.3));
+  const minionHp = Math.max(1, Math.round(enemyHp(ctx, 8, 0.45 + 0.015 * D.d) * 10) / 10);
   lvl.brutes.push({
     x: 0,
     z: z + ENGAGE + 6,
     hp: Math.round(dps * fight),
     trigger: z,
-    boss: { minions, minionHp, every: Math.max(3.2, 5 - 0.1 * D.d), speed: D.speed },
+    boss: { minions, minionHp, every: Math.max(4, 6 - 0.1 * D.d), speed: D.speed },
   });
   for (const s of [-1, 1]) sideCrates(lvl, ctx, s, z + 2, 6);
   return z + ENGAGE + 22;
@@ -367,7 +381,8 @@ function horde(lvl: LevelDef, z: number, ctx: Ctx): number {
   const cageValue = Math.max(6, Math.round(ctx.squad * 0.5));
   const colValues: number[] = [];
   for (let i = 0; i < HORDE_COLUMN; i++) colValues.push(crateValue(ctx, i));
-  ctx.squad += cageValue + colValues.reduce((a, b) => a + b, 0) * 0.25;
+  // only part of it is in hand when the swarm hits; size the swarm for that
+  setSquad(ctx, ctx.squad + cageValue * 0.3 + colValues.reduce((a, b) => a + b, 0) * 0.15);
   lvl.expectedSquad = Math.round(ctx.squad);
   lvl.hordeZ = z;
   const total = take(ctx, ctx.squad * hordeRatio(ctx));
@@ -396,7 +411,7 @@ function horde(lvl: LevelDef, z: number, ctx: Ctx): number {
   }
   const cageSide = rng.sign();
   const cageZ = z + 8;
-  lvl.cages.push({ x: cageSide * CAGE_X, z: cageZ, value: cageValue, hp: Math.round(cageValue * 2.5 + 10 + 2 * D.d) });
+  lvl.cages.push({ x: cageSide * CAGE_X, z: cageZ, value: cageValue, hp: Math.round((cageValue + 4 + D.d) * ctx.fire) });
   for (let i = 0; i < HORDE_COLUMN; i++) {
     const cz = z + 2 + i * 2.4;
     const value = colValues[i];
