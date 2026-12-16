@@ -6,7 +6,7 @@ import { generateLevel } from './sim/level';
 import { Sim } from './sim/sim';
 import type { SimEvent } from './sim/types';
 import { GameRenderer } from './render/renderer';
-import { Hud } from './ui/hud';
+import { Hud, type ResultInfo } from './ui/hud';
 import { Input } from './ui/input';
 
 export type Mode = 'menu' | 'playing' | 'paused' | 'result';
@@ -34,6 +34,8 @@ export class Game {
   private pendingResult: boolean | null = null;
   private hintShown = false;
   private readonly forcedLevel: number;
+  /** Level the player is on. `save.level` is the furthest level unlocked (a ?level=N override is not saved). */
+  private current: number;
   // adaptive quality
   private perfAcc = 0;
   private perfFrames = 0;
@@ -46,7 +48,7 @@ export class Game {
     this.save = loadSave();
     const params = new URLSearchParams(location.search);
     this.forcedLevel = Math.floor(Number(params.get('level')) || 0);
-    if (this.forcedLevel >= 1) this.save.level = this.forcedLevel;
+    this.current = this.forcedLevel >= 1 ? this.forcedLevel : this.save.level;
     this.autopilot = params.get('auto') === '1';
     const q = params.get('quality');
     if (q === 'low') this.renderer.setQuality(0);
@@ -69,12 +71,12 @@ export class Game {
     };
     hud.onNext = () => {
       this.sfx.click();
-      this.loadLevel(this.save.level);
+      this.loadLevel(this.current);
       this.play();
     };
     hud.onRetry = () => {
       this.sfx.click();
-      this.loadLevel(this.save.level);
+      this.loadLevel(this.current);
       this.play();
     };
     hud.onMenu = () => {
@@ -120,7 +122,7 @@ export class Game {
   }
 
   get level(): number {
-    return this.save.level;
+    return this.current;
   }
 
   start(): void {
@@ -129,10 +131,10 @@ export class Game {
   }
 
   toMenu(): void {
-    this.loadLevel(this.save.level);
+    this.loadLevel(this.current);
     this.hud.renderShop(this.save);
     this.hud.setCoins(this.save.coins);
-    this.hud.showStart(this.save.level);
+    this.hud.showStart(this.current);
     this.sfx.resume();
   }
 
@@ -195,7 +197,7 @@ export class Game {
     this.hud.flashCard(id);
     this.hud.setCoins(this.save.coins);
     // rebuild the preview so the new start squad is visible right away
-    this.loadLevel(this.save.level);
+    this.loadLevel(this.current);
   }
 
   private readonly tick = (now: number): void => {
@@ -274,24 +276,28 @@ export class Game {
     const reward = levelReward(sim.level.index, won, sim.stats.coins, sim.count);
     this.save.coins += reward.total;
     if (won) {
-      this.save.level = sim.level.index + 1;
-      this.save.best = Math.max(this.save.best, this.save.level);
+      this.current = sim.level.index + 1;
+      this.save.level = Math.max(this.save.level, this.current);
+      this.save.best = Math.max(this.save.best, this.current);
     }
     storeSave(this.save);
-    this.lastReward = reward;
+    // snapshot what the result screen shows, so it matches the reward exactly
+    this.lastResult = { won, level: sim.level.index, survivors: sim.count, kills: sim.stats.kills, reward };
   }
 
-  private lastReward = levelReward(1, false, 0, 0);
+  private lastResult: ResultInfo | null = null;
 
   private showResult(won: boolean): void {
     const sim = this.sim;
-    this.hud.showResult({
-      won,
-      level: sim.level.index,
-      survivors: sim.count,
-      kills: sim.stats.kills,
-      reward: this.lastReward,
-    });
+    this.hud.showResult(
+      this.lastResult ?? {
+        won,
+        level: sim.level.index,
+        survivors: sim.count,
+        kills: sim.stats.kills,
+        reward: levelReward(sim.level.index, won, sim.stats.coins, sim.count),
+      },
+    );
     this.hud.setCoins(this.save.coins);
     this.hud.renderShop(this.save);
     this.pendingResult = null;
