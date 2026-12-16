@@ -47,6 +47,8 @@ body {
   pointer-events: none;
   color: #fff;
   overflow: hidden;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .hidden {
@@ -766,4 +768,25 @@ body {
   .result-title {
     font-size: 36px;
   }
+}
+
+/* ------------------------------------------------------------ no WebGL */
+.overlay.fatal {
+  background: linear-gradient(#23306b, #6d5ea8);
+}
+
+.fatal-msg {
+  max-width: 420px;
+  margin: 10px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.fatal-hint {
+  max-width: 420px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  opacity: 0.9;
 }

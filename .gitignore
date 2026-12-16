@@ -7,3 +7,7 @@ coverage/
 qa-artifacts/
 balance-report.txt
 progression-report.txt
+dist-single/
+calib.txt
+trace.txt
+scan.txt
