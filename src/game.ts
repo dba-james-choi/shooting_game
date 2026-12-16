@@ -51,6 +51,10 @@ export class Game {
     const q = params.get('quality');
     if (q === 'low') this.renderer.setQuality(0);
     else if (q === 'medium') this.renderer.setQuality(1);
+    else if (q !== 'high' && window.matchMedia?.('(pointer: coarse)').matches) {
+      // phones/tablets start at medium; adaptive quality can still step down further
+      this.renderer.setQuality(1);
+    }
     this.sfx.setMuted(this.save.muted);
     this.hud.setMuted(this.save.muted);
     this.bindUi();

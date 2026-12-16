@@ -37,7 +37,7 @@ URL 파라미터:
 
 - `?level=N` – 특정 레벨부터 시작
 - `?auto=1` – 내장 봇이 자동 조종 (데모/QA용)
-- `?quality=low|medium` – 렌더링 품질 고정 (기본은 자동: 프레임이 느리면 단계적으로 낮춤)
+- `?quality=low|medium|high` – 렌더링 품질 지정 (기본: PC는 high, 터치 기기는 medium에서 시작하고 프레임이 느리면 자동으로 낮춤)
 
 디버그용으로 `window.__bb` 에 게임 객체가 노출됩니다 (`__bb.fastForward(초)`, `__bb.autopilot = true` 등).
 
