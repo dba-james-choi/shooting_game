@@ -228,6 +228,44 @@ body {
   }
 }
 
+.float.green {
+  color: #7dffb0;
+}
+
+/* ---------------------------------------------------------------- banner */
+.banner {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translate(-50%, -50%);
+  font-family: var(--display);
+  font-size: clamp(26px, 7vw, 44px);
+  color: #ffe36b;
+  -webkit-text-stroke: 2px var(--ink);
+  text-shadow: 0 4px 0 rgba(10, 16, 48, 0.55);
+  white-space: nowrap;
+  animation: bannerIn 1.6s ease-out forwards;
+}
+
+@keyframes bannerIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -70%) scale(0.95);
+  }
+}
+
 /* ------------------------------------------------------------------ hint */
 .hint {
   position: absolute;

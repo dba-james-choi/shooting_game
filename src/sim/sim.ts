@@ -1,24 +1,43 @@
 import { approach, clamp } from '../core/math';
 import { Rng } from '../core/rng';
 import {
+  ACTIVATE_DIST,
+  BARREL_HP,
+  BARREL_R,
+  BEHIND_CULL,
+  BRUTE_COINS,
+  BRUTE_R,
+  BRUTE_REACH,
+  BRUTE_SMASH_R,
+  BRUTE_SPEED,
   BULLET_BUDGET,
   BULLET_R,
   BULLET_RANGE,
   BULLET_SPEED,
+  CAGE_HD,
+  CAGE_HW,
   CRATE_HD,
   CRATE_HW,
+  ENEMY_KINDS,
+  EXPLOSION_R,
   GATE_HD,
+  GRID_AHEAD,
+  GRID_BACK,
+  GRID_CELL,
+  HOLD_DIST,
   LANE_HALF,
   LATERAL_SPEED,
   MAX_BULLETS,
+  MAX_ENEMIES,
   MAX_SOLDIERS,
   SOLDIER_R,
   SQUAD_SPEED,
 } from './constants';
 import { formationShape, UNIT_OFFSETS, type FormationShape } from './formation';
-import { pushOutOfBox, segAabb } from './geom';
+import { pushOutOfBox, segAabb, segCircle } from './geom';
 import type {
   CrateKind,
+  EnemyKind,
   GateKind,
   GateSideDef,
   LevelDef,
@@ -45,6 +64,7 @@ export interface GateSide {
   kind: GateKind;
   value: number;
   perHit: number;
+  max: number;
   progress: number;
   x0: number;
   x1: number;
@@ -60,12 +80,71 @@ export interface Gate {
   chosen: number;
 }
 
+/** A pack of enemies that wakes up together. Enemies [start, end) belong to it. */
+export interface Group {
+  trigger: number;
+  z0: number;
+  z1: number;
+  start: number;
+  end: number;
+  active: boolean;
+  alive: number;
+}
+
+export type BruteState = 'idle' | 'walk' | 'windup' | 'recover' | 'dead';
+
+export interface Brute {
+  id: number;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  state: BruteState;
+  /** State timer. */
+  t: number;
+  hitT: number;
+  trigger: number;
+  /** Facing direction (unit). */
+  fx: number;
+  fz: number;
+}
+
+export interface Barrel {
+  id: number;
+  x: number;
+  z: number;
+  hp: number;
+  alive: boolean;
+  hitT: number;
+  /** Set by a nearby explosion; detonates next step (chain reaction). */
+  fuse: number;
+}
+
+export interface Cage {
+  id: number;
+  x: number;
+  z: number;
+  value: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  hitT: number;
+}
+
 export type SimState = 'running' | 'won' | 'lost';
 
 const tmp2 = new Float64Array(2);
+const GRID_NX = Math.ceil((LANE_HALF * 2 + 2) / GRID_CELL);
+const GRID_NZ = Math.ceil((GRID_BACK + GRID_AHEAD) / GRID_CELL);
+const GRID_X0 = -LANE_HALF - 1;
+const SG_CELL = 0.7;
+const SG_MAX = 72;
+const MAX_CAND = 48;
+const DEATH_CAP = 1024;
+const HIT_CAP = 256;
 
 function makeSide(def: GateSideDef, x0: number, x1: number): GateSide {
-  return { kind: def.kind, value: def.value, perHit: def.perHit, progress: 0, x0, x1, hitT: 0 };
+  return { kind: def.kind, value: def.value, perHit: def.perHit, max: def.max, progress: 0, x0, x1, hitT: 0 };
 }
 
 /**
@@ -94,6 +173,7 @@ export class Sim {
   readonly sCool = new Float32Array(MAX_SOLDIERS);
   /** Seconds since the soldier joined (drives spawn animation / catch-up speed). */
   readonly sAge = new Float32Array(MAX_SOLDIERS);
+  private readonly sDead = new Uint8Array(MAX_SOLDIERS);
 
   // ---- bullets ----
   bCount = 0;
@@ -104,41 +184,85 @@ export class Sim {
   readonly bdmg = new Float32Array(MAX_BULLETS);
   readonly brange = new Float32Array(MAX_BULLETS);
 
+  // ---- enemies (structure of arrays) ----
+  eCount = 0;
+  aliveEnemies = 0;
+  readonly ex = new Float32Array(MAX_ENEMIES);
+  readonly ez = new Float32Array(MAX_ENEMIES);
+  readonly evx = new Float32Array(MAX_ENEMIES);
+  readonly evz = new Float32Array(MAX_ENEMIES);
+  readonly ehp = new Float32Array(MAX_ENEMIES);
+  readonly espeed = new Float32Array(MAX_ENEMIES);
+  readonly eflash = new Float32Array(MAX_ENEMIES);
+  readonly ekind = new Uint8Array(MAX_ENEMIES);
+  /** 0 = dormant, 1 = active, 2 = gone. */
+  readonly estate = new Uint8Array(MAX_ENEMIES);
+  readonly egroup = new Uint16Array(MAX_ENEMIES);
+  readonly groups: Group[] = [];
+
   // ---- props ----
   readonly crates: Crate[] = [];
   readonly gates: Gate[] = [];
+  readonly brutes: Brute[] = [];
+  readonly barrels: Barrel[] = [];
+  readonly cages: Cage[] = [];
 
   /** Discrete events since the last drain (consumed by renderer / audio). */
   readonly events: SimEvent[] = [];
-  /** Bullets fired / props hit since last drain (for audio throttling). */
+  /** Enemy deaths since last drain: x, z, kind triples. */
+  readonly deathBuf = new Float32Array(DEATH_CAP * 3);
+  deathCount = 0;
+  /** Bullet impacts on enemies since last drain: x, z pairs. */
+  readonly hitBuf = new Float32Array(HIT_CAP * 2);
+  hitCount = 0;
+  /** Bullets fired / props hit / enemies hit since last drain (for audio throttling). */
   shotsFired = 0;
   propHits = 0;
+  enemyHits = 0;
 
   /** Soldiers that did not fit in MAX_SOLDIERS. */
   overflow = 0;
-  readonly stats = { cratesBroken: 0, maxSoldiers: 0, soldiersLost: 0, gatesPassed: 0 };
+  readonly stats = {
+    kills: 0,
+    coins: 0,
+    cratesBroken: 0,
+    maxSoldiers: 0,
+    soldiersLost: 0,
+    gatesPassed: 0,
+    rescued: 0,
+  };
 
   private readonly nearCrates: Crate[] = [];
   private readonly nearGates: Gate[] = [];
+  private readonly nearCages: Cage[] = [];
   private lastCx = 0;
+  private threat = false;
+
+  // enemy grid (window around the squad)
+  private gridZ0 = 0;
+  private readonly cellStart = new Int32Array(GRID_NX * GRID_NZ + 1);
+  private readonly cellCursor = new Int32Array(GRID_NX * GRID_NZ);
+  private readonly cellItems = new Int32Array(MAX_ENEMIES);
+  private readonly eCell = new Int32Array(MAX_ENEMIES);
+  // soldier grid (around the squad's bounding box)
+  private sgX0 = 0;
+  private sgZ0 = 0;
+  private sgNx = 0;
+  private sgNz = 0;
+  private readonly sgStart = new Int32Array(SG_MAX * SG_MAX + 1);
+  private readonly sgCursor = new Int32Array(SG_MAX * SG_MAX);
+  private readonly sgItems = new Int32Array(MAX_SOLDIERS);
+  private readonly deadSoldiers: number[] = [];
+  private readonly candT = new Float32Array(MAX_CAND);
+  private readonly candJ = new Int32Array(MAX_CAND);
 
   constructor(level: LevelDef, cfg: SimConfig, seed = 1) {
     this.level = level;
-    this.rng = new Rng(seed ^ (level.index * 2654435761));
+    this.rng = new Rng(seed ^ Math.imul(level.index, 2654435761));
     this.fireRate = cfg.fireRate;
     this.damage = cfg.damage;
     level.crates.forEach((c, i) =>
-      this.crates.push({
-        id: i,
-        kind: c.kind,
-        value: c.value,
-        x: c.x,
-        z: c.z,
-        hp: c.hp,
-        maxHp: c.hp,
-        alive: true,
-        hitT: 0,
-      }),
+      this.crates.push({ id: i, kind: c.kind, value: c.value, x: c.x, z: c.z, hp: c.hp, maxHp: c.hp, alive: true, hitT: 0 }),
     );
     level.gates.forEach((g, i) =>
       this.gates.push({
@@ -149,7 +273,75 @@ export class Sim {
         chosen: -1,
       }),
     );
+    level.brutes.forEach((b, i) =>
+      this.brutes.push({
+        id: i,
+        x: b.x,
+        z: b.z,
+        hp: b.hp,
+        maxHp: b.hp,
+        state: 'idle',
+        t: 0,
+        hitT: 0,
+        trigger: b.trigger,
+        fx: 0,
+        fz: -1,
+      }),
+    );
+    level.barrels.forEach((b, i) =>
+      this.barrels.push({ id: i, x: b.x, z: b.z, hp: BARREL_HP, alive: true, hitT: 0, fuse: -1 }),
+    );
+    level.cages.forEach((c, i) =>
+      this.cages.push({ id: i, x: c.x, z: c.z, value: c.value, hp: c.hp, maxHp: c.hp, alive: true, hitT: 0 }),
+    );
+    this.spawnPacks();
     this.addSoldiers(Math.max(1, cfg.startSoldiers), 0, 0, true);
+  }
+
+  private spawnPacks(): void {
+    const packs = [...this.level.packs].sort((a, b) => a.trigger - b.trigger || a.z - b.z);
+    for (const p of packs) {
+      if (this.eCount >= MAX_ENEMIES || this.groups.length >= 65535) break;
+      const gi = this.groups.length;
+      const n = Math.min(p.count, MAX_ENEMIES - this.eCount);
+      const g: Group = {
+        trigger: p.trigger,
+        z0: p.z,
+        z1: p.z + p.l,
+        start: this.eCount,
+        end: this.eCount + n,
+        active: false,
+        alive: n,
+      };
+      const cols = Math.max(1, Math.round(Math.sqrt((n * p.w) / Math.max(0.5, p.l))));
+      const rows = Math.ceil(n / cols);
+      const sx = p.w / cols;
+      const sz = p.l / Math.max(1, rows);
+      for (let k = 0; k < n; k++) {
+        const j = this.eCount++;
+        const col = k % cols;
+        const row = Math.floor(k / cols);
+        const r = this.rng.next();
+        const kind: EnemyKind = r < p.armored ? 1 : r < p.armored + p.runners ? 2 : 0;
+        const kr = ENEMY_KINDS[kind];
+        this.ex[j] = clamp(
+          p.x - p.w / 2 + (col + 0.5) * sx + (this.rng.next() - 0.5) * sx * 0.5,
+          -LANE_HALF + kr.r,
+          LANE_HALF - kr.r,
+        );
+        this.ez[j] = p.z + (row + 0.5) * sz + (this.rng.next() - 0.5) * sz * 0.5;
+        this.evx[j] = 0;
+        this.evz[j] = 0;
+        this.ekind[j] = kind;
+        this.ehp[j] = kind === 1 ? p.armorHp : p.hp * kr.hp;
+        this.espeed[j] = p.speed * kr.speed * (0.88 + this.rng.next() * 0.24);
+        this.estate[j] = 0;
+        this.egroup[j] = gi;
+        this.eflash[j] = 0;
+      }
+      this.aliveEnemies += n;
+      this.groups.push(g);
+    }
   }
 
   /** Largest |cx| the squad center may take given the current formation width. */
@@ -164,18 +356,25 @@ export class Sim {
   step(dt: number, input: SimInput): void {
     this.time += dt;
     if (this.state !== 'running') {
-      // Victory lap / idle: keep the crowd animating.
+      // Victory lap / defeat: keep the world animating.
       this.speed = this.state === 'won' ? SQUAD_SPEED * 0.6 : 0;
       this.cz += this.speed * dt;
       formationShape(this.count, this.shape);
       this.updateSoldiers(dt, 0);
+      this.buildGrid();
       this.updateBullets(dt);
+      this.updateEnemies(dt);
       return;
     }
     this.updateSquad(dt, input);
     this.updateSoldiers(dt, (this.cx - this.lastCx) / dt);
+    this.activateGroups();
+    this.buildGrid();
     this.fire(dt);
     this.updateBullets(dt);
+    this.updateEnemies(dt);
+    this.updateBrutes(dt);
+    this.resolveContacts();
     this.updateProps(dt);
     this.updateGates();
     this.checkEnd();
@@ -198,7 +397,13 @@ export class Sim {
   }
 
   /** Whether something ahead should make the squad stop and hold the line. */
-  protected hasThreat(): boolean {
+  hasThreat(): boolean {
+    if (this.threat) return true;
+    for (const b of this.brutes) {
+      if (b.state === 'dead' || b.state === 'idle') continue;
+      const d = b.z - this.cz;
+      if (d > -4 && d < HOLD_DIST) return true;
+    }
     return false;
   }
 
@@ -221,13 +426,34 @@ export class Sim {
         x += (dx / d) * step;
         z += (dz / d) * step;
       }
-      // crates are solid
+      // solid props
       for (let k = 0; k < this.nearCrates.length; k++) {
         const c = this.nearCrates[k];
         if (!c.alive || Math.abs(c.z - z) > 1.2) continue;
         if (pushOutOfBox(x, z, SOLDIER_R, c.x, c.z, CRATE_HW, CRATE_HD, tmp2)) {
           x = tmp2[0];
           z = tmp2[1];
+        }
+      }
+      for (let k = 0; k < this.nearCages.length; k++) {
+        const c = this.nearCages[k];
+        if (!c.alive || Math.abs(c.z - z) > 2) continue;
+        if (pushOutOfBox(x, z, SOLDIER_R, c.x, c.z, CAGE_HW, CAGE_HD, tmp2)) {
+          x = tmp2[0];
+          z = tmp2[1];
+        }
+      }
+      for (let k = 0; k < this.brutes.length; k++) {
+        const b = this.brutes[k];
+        if (b.state === 'dead') continue;
+        const bx = x - b.x;
+        const bz = z - b.z;
+        const rr = BRUTE_R + SOLDIER_R;
+        const d2 = bx * bx + bz * bz;
+        if (d2 < rr * rr && d2 > 1e-6) {
+          const dd = Math.sqrt(d2);
+          x = b.x + (bx / dd) * rr;
+          z = b.z + (bz / dd) * rr;
         }
       }
       this.sx[i] = clamp(x, -lim, lim);
@@ -258,10 +484,18 @@ export class Sim {
         this.sAge[i] = 0;
       }
       this.sCool[i] = this.rng.next() / this.fireRate;
+      this.sDead[i] = 0;
       added++;
     }
     if (this.count > this.stats.maxSoldiers) this.stats.maxSoldiers = this.count;
     return added;
+  }
+
+  /** Where reinforcements appear: the squad's flank on the side of (x). */
+  private joinPoint(x: number): [number, number] {
+    const side = Math.sign(x - this.cx) || 1;
+    const jx = clamp(this.cx + side * (this.shape.halfWidth + 0.4), -LANE_HALF + 0.4, LANE_HALF - 0.4);
+    return [jx, this.cz + this.shape.halfDepth * 0.3];
   }
 
   /** Removes soldier i (swap-remove keeps arrays dense; formation re-packs itself). */
@@ -274,11 +508,349 @@ export class Sim {
       this.sz[i] = this.sz[last];
       this.sCool[i] = this.sCool[last];
       this.sAge[i] = this.sAge[last];
+      this.sDead[i] = this.sDead[last];
     }
+    this.sDead[last] = 0;
   }
 
   removeSoldiers(n: number): void {
     for (let k = 0; k < n && this.count > 0; k++) this.killSoldier(this.count - 1);
+  }
+
+  // -------------------------------------------------------------- enemies
+
+  private activateGroups(): void {
+    const reach = this.cz + ACTIVATE_DIST;
+    for (const g of this.groups) {
+      if (g.active || g.alive === 0) continue;
+      if (g.trigger > this.cz) break; // groups are sorted by trigger
+      if (g.z0 > reach + 40) continue;
+      g.active = true;
+      for (let j = g.start; j < g.end; j++) if (this.estate[j] === 0) this.estate[j] = 1;
+      if (g.end - g.start >= 120) this.emit('wave', 0, g.z0, g.alive, this.groups.indexOf(g), '');
+    }
+    for (const b of this.brutes) {
+      if (b.state === 'idle' && this.cz >= b.trigger) b.state = 'walk';
+    }
+  }
+
+  private cellOf(x: number, z: number): number {
+    const ix = Math.floor((x - GRID_X0) / GRID_CELL);
+    const iz = Math.floor((z - this.gridZ0) / GRID_CELL);
+    if (ix < 0 || ix >= GRID_NX || iz < 0 || iz >= GRID_NZ) return -1;
+    return iz * GRID_NX + ix;
+  }
+
+  /** Counting-sort active enemies into a uniform grid around the squad. */
+  private buildGrid(): void {
+    this.gridZ0 = this.cz - GRID_BACK;
+    const start = this.cellStart;
+    start.fill(0);
+    for (const g of this.groups) {
+      if (!g.active || g.alive === 0) continue;
+      for (let j = g.start; j < g.end; j++) {
+        if (this.estate[j] !== 1) {
+          this.eCell[j] = -1;
+          continue;
+        }
+        const c = this.cellOf(this.ex[j], this.ez[j]);
+        this.eCell[j] = c;
+        if (c >= 0) start[c + 1]++;
+      }
+    }
+    const nCells = GRID_NX * GRID_NZ;
+    for (let c = 0; c < nCells; c++) start[c + 1] += start[c];
+    this.cellCursor.set(start.subarray(0, nCells));
+    for (const g of this.groups) {
+      if (!g.active || g.alive === 0) continue;
+      for (let j = g.start; j < g.end; j++) {
+        const c = this.eCell[j];
+        if (c >= 0 && this.estate[j] === 1) this.cellItems[this.cellCursor[c]++] = j;
+      }
+    }
+  }
+
+  private killEnemy(j: number, credit: boolean): void {
+    if (this.estate[j] === 2) return;
+    this.estate[j] = 2;
+    this.groups[this.egroup[j]].alive--;
+    this.aliveEnemies--;
+    if (!credit) return;
+    this.stats.kills++;
+    this.stats.coins += ENEMY_KINDS[this.ekind[j]].coins;
+    if (this.deathCount < DEATH_CAP) {
+      const o = this.deathCount++ * 3;
+      this.deathBuf[o] = this.ex[j];
+      this.deathBuf[o + 1] = this.ez[j];
+      this.deathBuf[o + 2] = this.ekind[j];
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    const cx = this.cx;
+    const cz = this.cz;
+    const a = Math.min(1, 5 * dt);
+    let threat = false;
+    for (const g of this.groups) {
+      if (!g.active || g.alive === 0) continue;
+      for (let j = g.start; j < g.end; j++) {
+        if (this.estate[j] !== 1) continue;
+        if (this.eflash[j] > 0) this.eflash[j] -= dt;
+        const r = ENEMY_KINDS[this.ekind[j]].r;
+        let x = this.ex[j];
+        let z = this.ez[j];
+        const dx = cx - x;
+        const dz = cz - z;
+        const d = Math.hypot(dx, dz) || 1e-3;
+        // charge when close to the squad
+        const sp = this.espeed[j] * (d < 10 ? 1.4 : 1);
+        this.evx[j] += ((dx / d) * sp - this.evx[j]) * a;
+        this.evz[j] += ((dz / d) * sp - this.evz[j]) * a;
+        x += this.evx[j] * dt;
+        z += this.evz[j] * dt;
+        if (Math.abs(x) > LANE_HALF - 2.4) {
+          for (let k = 0; k < this.nearCrates.length; k++) {
+            const c = this.nearCrates[k];
+            if (!c.alive || Math.abs(c.z - z) > 1.2) continue;
+            if (pushOutOfBox(x, z, r, c.x, c.z, CRATE_HW, CRATE_HD, tmp2)) {
+              x = tmp2[0];
+              z = tmp2[1];
+            }
+          }
+          for (let k = 0; k < this.nearCages.length; k++) {
+            const c = this.nearCages[k];
+            if (!c.alive || Math.abs(c.z - z) > 2) continue;
+            if (pushOutOfBox(x, z, r, c.x, c.z, CAGE_HW, CAGE_HD, tmp2)) {
+              x = tmp2[0];
+              z = tmp2[1];
+            }
+          }
+        }
+        this.ex[j] = clamp(x, -LANE_HALF + r, LANE_HALF - r);
+        this.ez[j] = z;
+        const ahead = z - cz;
+        if (ahead < -BEHIND_CULL) {
+          this.killEnemy(j, false);
+          continue;
+        }
+        if (ahead > -4 && ahead < HOLD_DIST) threat = true;
+      }
+    }
+    this.threat = threat;
+    if (this.state === 'running') this.separate();
+  }
+
+  /** Pushes overlapping enemies apart (one relaxation pass over the grid). */
+  private separate(): void {
+    const start = this.cellStart;
+    const items = this.cellItems;
+    for (let iz = 0; iz < GRID_NZ; iz++) {
+      for (let ix = 0; ix < GRID_NX; ix++) {
+        const c = iz * GRID_NX + ix;
+        const s0 = start[c];
+        const s1 = start[c + 1];
+        if (s0 === s1) continue;
+        for (let p = s0; p < s1; p++) {
+          const j = items[p];
+          if (this.estate[j] !== 1) continue;
+          const rj = ENEMY_KINDS[this.ekind[j]].r;
+          // neighbours: same cell (later items) + 4 forward cells (each pair visited once)
+          for (let n = 0; n < 5; n++) {
+            let nx = ix;
+            let nz = iz;
+            if (n === 1) nx = ix + 1;
+            else if (n === 2) {
+              nz = iz + 1;
+              nx = ix - 1;
+            } else if (n === 3) nz = iz + 1;
+            else if (n === 4) {
+              nz = iz + 1;
+              nx = ix + 1;
+            }
+            if (nx < 0 || nx >= GRID_NX || nz >= GRID_NZ) continue;
+            const nc = nz * GRID_NX + nx;
+            const q0 = n === 0 ? p + 1 : start[nc];
+            const q1 = start[nc + 1];
+            for (let q = q0; q < q1; q++) {
+              const k = items[q];
+              if (this.estate[k] !== 1) continue;
+              const dx = this.ex[k] - this.ex[j];
+              const dz = this.ez[k] - this.ez[j];
+              const rr = rj + ENEMY_KINDS[this.ekind[k]].r;
+              const d2 = dx * dx + dz * dz;
+              if (d2 >= rr * rr) continue;
+              const d = Math.sqrt(d2) || 1e-3;
+              const push = ((rr - d) / d) * 0.25;
+              this.ex[j] -= dx * push;
+              this.ez[j] -= dz * push;
+              this.ex[k] += dx * push;
+              this.ez[k] += dz * push;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** Enemies that touch a soldier trade 1:1 with it. */
+  private resolveContacts(): void {
+    if (this.count === 0) return;
+    // soldier grid over the squad's bounding box
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < this.count; i++) {
+      const x = this.sx[i];
+      const z = this.sz[i];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    this.sgX0 = minX - SG_CELL;
+    this.sgZ0 = minZ - SG_CELL;
+    this.sgNx = Math.min(SG_MAX, Math.ceil((maxX - minX) / SG_CELL) + 3);
+    this.sgNz = Math.min(SG_MAX, Math.ceil((maxZ - minZ) / SG_CELL) + 3);
+    const nCells = this.sgNx * this.sgNz;
+    const start = this.sgStart;
+    start.fill(0, 0, nCells + 1);
+    const cellOfS = (x: number, z: number): number => {
+      const ix = Math.floor((x - this.sgX0) / SG_CELL);
+      const iz = Math.floor((z - this.sgZ0) / SG_CELL);
+      if (ix < 0 || ix >= this.sgNx || iz < 0 || iz >= this.sgNz) return -1;
+      return iz * this.sgNx + ix;
+    };
+    for (let i = 0; i < this.count; i++) {
+      const c = cellOfS(this.sx[i], this.sz[i]);
+      if (c >= 0) start[c + 1]++;
+    }
+    for (let c = 0; c < nCells; c++) start[c + 1] += start[c];
+    this.sgCursor.set(start.subarray(0, nCells));
+    for (let i = 0; i < this.count; i++) {
+      const c = cellOfS(this.sx[i], this.sz[i]);
+      if (c >= 0) this.sgItems[this.sgCursor[c]++] = i;
+    }
+
+    const x0 = minX - 1;
+    const x1 = maxX + 1;
+    const z0 = minZ - 1;
+    const z1 = maxZ + 1;
+    const dead = this.deadSoldiers;
+    dead.length = 0;
+    for (const g of this.groups) {
+      if (!g.active || g.alive === 0) continue;
+      for (let j = g.start; j < g.end; j++) {
+        if (this.estate[j] !== 1) continue;
+        const ex = this.ex[j];
+        const ez = this.ez[j];
+        if (ex < x0 || ex > x1 || ez < z0 || ez > z1) continue;
+        const rr = ENEMY_KINDS[this.ekind[j]].r + SOLDIER_R;
+        const ix = Math.floor((ex - this.sgX0) / SG_CELL);
+        const iz = Math.floor((ez - this.sgZ0) / SG_CELL);
+        let hit = -1;
+        for (let dz = -1; dz <= 1 && hit < 0; dz++) {
+          const cz = iz + dz;
+          if (cz < 0 || cz >= this.sgNz) continue;
+          for (let dx = -1; dx <= 1 && hit < 0; dx++) {
+            const cx = ix + dx;
+            if (cx < 0 || cx >= this.sgNx) continue;
+            const c = cz * this.sgNx + cx;
+            for (let q = start[c]; q < start[c + 1]; q++) {
+              const i = this.sgItems[q];
+              if (this.sDead[i]) continue;
+              const ddx = this.sx[i] - ex;
+              const ddz = this.sz[i] - ez;
+              if (ddx * ddx + ddz * ddz < rr * rr) {
+                hit = i;
+                break;
+              }
+            }
+          }
+        }
+        if (hit >= 0) {
+          this.sDead[hit] = 1;
+          dead.push(hit);
+          this.killEnemy(j, true);
+        }
+      }
+    }
+    if (dead.length) this.removeDead(dead);
+  }
+
+  private removeDead(dead: number[]): void {
+    dead.sort((a, b) => b - a);
+    for (const i of dead) if (i < this.count) this.killSoldier(i);
+  }
+
+  // ---------------------------------------------------------------- brutes
+
+  private updateBrutes(dt: number): void {
+    for (const b of this.brutes) {
+      if (b.hitT > 0) b.hitT -= dt;
+      if (b.state === 'dead' || b.state === 'idle') continue;
+      // nearest soldier
+      let best = Infinity;
+      let bx = this.cx;
+      let bz = this.cz;
+      for (let i = 0; i < this.count; i++) {
+        const dx = this.sx[i] - b.x;
+        const dz = this.sz[i] - b.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < best) {
+          best = d2;
+          bx = this.sx[i];
+          bz = this.sz[i];
+        }
+      }
+      const dist = Math.sqrt(best) - BRUTE_R;
+      const dx = bx - b.x;
+      const dz = bz - b.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      b.fx = dx / dl;
+      b.fz = dz / dl;
+      if (b.state === 'walk') {
+        if (this.count > 0 && dist < BRUTE_REACH) {
+          b.state = 'windup';
+          b.t = 0.65;
+        } else {
+          b.x = clamp(b.x + b.fx * BRUTE_SPEED * dt, -LANE_HALF + BRUTE_R, LANE_HALF - BRUTE_R);
+          b.z += b.fz * BRUTE_SPEED * dt;
+        }
+      } else if (b.state === 'windup') {
+        b.t -= dt;
+        if (b.t <= 0) {
+          const hx = b.x + b.fx * 1.0;
+          const hz = b.z + b.fz * 1.0;
+          const dead = this.deadSoldiers;
+          dead.length = 0;
+          for (let i = 0; i < this.count; i++) {
+            const ddx = this.sx[i] - hx;
+            const ddz = this.sz[i] - hz;
+            if (ddx * ddx + ddz * ddz < BRUTE_SMASH_R * BRUTE_SMASH_R) dead.push(i);
+          }
+          if (dead.length) this.removeDead(dead);
+          this.emit('bruteSmash', hx, hz, dead.length, b.id, '');
+          b.state = 'recover';
+          b.t = 0.85;
+        }
+      } else if (b.state === 'recover') {
+        b.t -= dt;
+        if (b.t <= 0) b.state = 'walk';
+      }
+      if (b.z < this.cz - BEHIND_CULL) b.state = 'dead';
+    }
+  }
+
+  private damageBrute(b: Brute, dmg: number): void {
+    b.hp -= dmg;
+    b.hitT = 0.1;
+    this.propHits++;
+    if (b.hp > 0) return;
+    b.state = 'dead';
+    this.stats.kills++;
+    this.stats.coins += BRUTE_COINS;
+    this.emit('bruteDie', b.x, b.z, BRUTE_COINS, b.id, '');
   }
 
   // ---------------------------------------------------------------- firing
@@ -323,38 +895,45 @@ export class Sim {
     for (const c of this.crates) if (c.alive && c.z > zMin && c.z < zMax) this.nearCrates.push(c);
     this.nearGates.length = 0;
     for (const g of this.gates) if (!g.passed && g.z > zMin && g.z < zMax) this.nearGates.push(g);
+    this.nearCages.length = 0;
+    for (const c of this.cages) if (c.alive && c.z > zMin && c.z < zMax) this.nearCages.push(c);
   }
 
   private updateBullets(dt: number): void {
     this.collectNearProps();
     let n = this.bCount;
     let i = 0;
+    const candT = this.candT;
+    const candJ = this.candJ;
     while (i < n) {
       const x0 = this.bx[i];
       const z0 = this.bz[i];
       const dx = this.bvx[i] * dt;
       const dz = this.bvz[i] * dt;
+
+      // ---- first solid prop along the segment ----
       let bestT = 2;
-      let hitCrate: Crate | null = null;
-      let hitGate: Gate | null = null;
+      let hitType = 0; // 1 crate, 2 gate, 3 cage, 4 barrel, 5 brute
+      let hitRef: Crate | Gate | Cage | Barrel | Brute | null = null;
       let hitSide = 0;
       for (let k = 0; k < this.nearCrates.length; k++) {
         const c = this.nearCrates[k];
         if (!c.alive || Math.abs(c.z - z0) > 3) continue;
-        const t = segAabb(
-          x0,
-          z0,
-          dx,
-          dz,
-          c.x - CRATE_HW - BULLET_R,
-          c.x + CRATE_HW + BULLET_R,
-          c.z - CRATE_HD,
-          c.z + CRATE_HD,
-        );
+        const t = segAabb(x0, z0, dx, dz, c.x - CRATE_HW - BULLET_R, c.x + CRATE_HW + BULLET_R, c.z - CRATE_HD, c.z + CRATE_HD);
         if (t >= 0 && t < bestT) {
           bestT = t;
-          hitCrate = c;
-          hitGate = null;
+          hitType = 1;
+          hitRef = c;
+        }
+      }
+      for (let k = 0; k < this.nearCages.length; k++) {
+        const c = this.nearCages[k];
+        if (!c.alive || Math.abs(c.z - z0) > 3) continue;
+        const t = segAabb(x0, z0, dx, dz, c.x - CAGE_HW - BULLET_R, c.x + CAGE_HW + BULLET_R, c.z - CAGE_HD, c.z + CAGE_HD);
+        if (t >= 0 && t < bestT) {
+          bestT = t;
+          hitType = 3;
+          hitRef = c;
         }
       }
       for (let k = 0; k < this.nearGates.length; k++) {
@@ -365,23 +944,120 @@ export class Sim {
           const t = segAabb(x0, z0, dx, dz, side.x0, side.x1, g.z - GATE_HD, g.z + GATE_HD);
           if (t >= 0 && t < bestT) {
             bestT = t;
-            hitGate = g;
+            hitType = 2;
+            hitRef = g;
             hitSide = s;
-            hitCrate = null;
           }
         }
       }
+      for (let k = 0; k < this.barrels.length; k++) {
+        const b = this.barrels[k];
+        if (!b.alive || Math.abs(b.z - z0) > 3) continue;
+        const t = segCircle(x0, z0, dx, dz, b.x, b.z, BARREL_R + BULLET_R);
+        if (t >= 0 && t < bestT) {
+          bestT = t;
+          hitType = 4;
+          hitRef = b;
+        }
+      }
+      for (let k = 0; k < this.brutes.length; k++) {
+        const b = this.brutes[k];
+        if (b.state === 'dead' || Math.abs(b.z - z0) > 4) continue;
+        const t = segCircle(x0, z0, dx, dz, b.x, b.z, BRUTE_R + BULLET_R);
+        if (t >= 0 && t < bestT) {
+          bestT = t;
+          hitType = 5;
+          hitRef = b;
+        }
+      }
 
-      let alive = true;
-      if (hitCrate) {
-        this.damageCrate(hitCrate, this.bdmg[i]);
+      // ---- enemies along the segment (piercing) ----
+      let rem = this.bdmg[i];
+      let nCand = 0;
+      const len2 = dx * dx + dz * dz;
+      const R = BULLET_R + 0.36;
+      const minX = Math.min(x0, x0 + dx) - R;
+      const maxX = Math.max(x0, x0 + dx) + R;
+      const minZ = Math.min(z0, z0 + dz) - R;
+      const maxZ = Math.max(z0, z0 + dz) + R;
+      const ix0 = Math.max(0, Math.floor((minX - GRID_X0) / GRID_CELL));
+      const ix1 = Math.min(GRID_NX - 1, Math.floor((maxX - GRID_X0) / GRID_CELL));
+      const iz0 = Math.max(0, Math.floor((minZ - this.gridZ0) / GRID_CELL));
+      const iz1 = Math.min(GRID_NZ - 1, Math.floor((maxZ - this.gridZ0) / GRID_CELL));
+      for (let iz = iz0; iz <= iz1; iz++) {
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const c = iz * GRID_NX + ix;
+          for (let q = this.cellStart[c]; q < this.cellStart[c + 1]; q++) {
+            const j = this.cellItems[q];
+            if (this.estate[j] !== 1) continue;
+            const rx = this.ex[j] - x0;
+            const rz = this.ez[j] - z0;
+            let t = (rx * dx + rz * dz) / len2;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const px = x0 + dx * t - this.ex[j];
+            const pz = z0 + dz * t - this.ez[j];
+            const rr = ENEMY_KINDS[this.ekind[j]].r + BULLET_R;
+            if (px * px + pz * pz > rr * rr || t > bestT) continue;
+            // insertion sort by t
+            if (nCand < MAX_CAND) {
+              let p = nCand++;
+              while (p > 0 && candT[p - 1] > t) {
+                candT[p] = candT[p - 1];
+                candJ[p] = candJ[p - 1];
+                p--;
+              }
+              candT[p] = t;
+              candJ[p] = j;
+            }
+          }
+        }
+      }
+      let spent = false;
+      for (let p = 0; p < nCand; p++) {
+        const j = candJ[p];
+        if (this.estate[j] !== 1) continue;
+        const take = Math.min(rem, this.ehp[j]);
+        this.ehp[j] -= take;
+        rem -= take;
+        this.eflash[j] = 0.12;
+        this.enemyHits++;
+        if (this.hitCount < HIT_CAP) {
+          const o = this.hitCount++ * 2;
+          this.hitBuf[o] = this.ex[j];
+          this.hitBuf[o + 1] = this.ez[j];
+        }
+        if (this.ehp[j] <= 1e-4) this.killEnemy(j, true);
+        if (rem <= 1e-4) {
+          spent = true;
+          break;
+        }
+      }
+
+      let alive = !spent;
+      if (alive && hitRef) {
+        switch (hitType) {
+          case 1:
+            this.damageCrate(hitRef as Crate, rem);
+            break;
+          case 2:
+            this.damageGate((hitRef as Gate).sides[hitSide], rem);
+            break;
+          case 3:
+            this.damageCage(hitRef as Cage, rem);
+            break;
+          case 4:
+            this.damageBarrel(hitRef as Barrel, rem);
+            break;
+          case 5:
+            this.damageBrute(hitRef as Brute, rem);
+            break;
+        }
         alive = false;
-      } else if (hitGate) {
-        this.damageGate(hitGate.sides[hitSide], this.bdmg[i]);
-        alive = false;
-      } else {
+      }
+      if (alive) {
         this.bx[i] = x0 + dx;
         this.bz[i] = z0 + dz;
+        this.bdmg[i] = rem;
         this.brange[i] -= Math.abs(dz) + Math.abs(dx) * 0.5;
         if (this.brange[i] <= 0) alive = false;
       }
@@ -415,7 +1091,8 @@ export class Sim {
     this.emit('crateBreak', c.x, c.z, c.value, c.id, c.kind);
     switch (c.kind) {
       case 'soldier': {
-        const added = this.addSoldiers(c.value, c.x, c.z, false);
+        const [jx, jz] = this.joinPoint(c.x);
+        const added = this.addSoldiers(c.value, jx, jz, false);
         this.emit('join', c.x, c.z, added, c.id, 'crate');
         break;
       }
@@ -434,20 +1111,75 @@ export class Sim {
     }
   }
 
-  private damageGate(side: GateSide, dmg: number): void {
-    side.hitT = 0.1;
+  private damageCage(c: Cage, dmg: number): void {
+    c.hp -= dmg;
+    c.hitT = 0.1;
     this.propHits++;
-    if (side.kind !== 'add' || side.perHit <= 0) return;
-    side.progress += dmg;
-    while (side.progress >= side.perHit) {
-      side.progress -= side.perHit;
-      side.value = Math.min(side.value + 1, 999);
+    if (c.hp > 0) return;
+    c.alive = false;
+    const [jx, jz] = this.joinPoint(c.x);
+    const added = this.addSoldiers(c.value, jx, jz, false);
+    this.stats.rescued += added;
+    this.emit('cageBreak', c.x, c.z, added, c.id, '');
+    this.emit('join', c.x, c.z, added, c.id, 'cage');
+  }
+
+  private damageBarrel(b: Barrel, dmg: number): void {
+    b.hp -= dmg;
+    b.hitT = 0.1;
+    this.propHits++;
+    if (b.hp <= 0 && b.fuse < 0) b.fuse = 0;
+  }
+
+  private explode(x: number, z: number): void {
+    this.emit('explode', x, z, EXPLOSION_R, -1, '');
+    const r2 = EXPLOSION_R * EXPLOSION_R;
+    for (const g of this.groups) {
+      if (g.alive === 0) continue;
+      if (!g.active && (g.z1 < z - EXPLOSION_R || g.z0 > z + EXPLOSION_R)) continue;
+      for (let j = g.start; j < g.end; j++) {
+        if (this.estate[j] === 2) continue;
+        const dx = this.ex[j] - x;
+        const dz = this.ez[j] - z;
+        if (dx * dx + dz * dz < r2) this.killEnemy(j, true);
+      }
+    }
+    for (const b of this.brutes) {
+      if (b.state === 'dead') continue;
+      if (Math.hypot(b.x - x, b.z - z) < EXPLOSION_R + BRUTE_R) this.damageBrute(b, 30);
+    }
+    for (const b of this.barrels) {
+      if (!b.alive || b.fuse >= 0) continue;
+      if (Math.hypot(b.x - x, b.z - z) < EXPLOSION_R) b.fuse = 0.12;
     }
   }
 
   private updateProps(dt: number): void {
     for (const c of this.nearCrates) if (c.hitT > 0) c.hitT -= dt;
+    for (const c of this.nearCages) if (c.hitT > 0) c.hitT -= dt;
     for (const g of this.nearGates) for (const s of g.sides) if (s.hitT > 0) s.hitT -= dt;
+    for (const b of this.barrels) {
+      if (!b.alive) continue;
+      if (b.hitT > 0) b.hitT -= dt;
+      if (b.fuse >= 0) {
+        b.fuse -= dt;
+        if (b.fuse <= 0) {
+          b.alive = false;
+          this.explode(b.x, b.z);
+        }
+      }
+    }
+  }
+
+  private damageGate(side: GateSide, dmg: number): void {
+    side.hitT = 0.1;
+    this.propHits++;
+    if (side.kind !== 'add' || side.perHit <= 0 || side.value >= side.max) return;
+    side.progress += dmg;
+    while (side.progress >= side.perHit && side.value < side.max) {
+      side.progress -= side.perHit;
+      side.value++;
+    }
   }
 
   private updateGates(): void {

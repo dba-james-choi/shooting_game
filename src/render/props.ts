@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CRATE_HD, CRATE_HW, CURB_W, LANE_HALF } from '../sim/constants';
 import type { Crate, Gate, GateSide, Sim } from '../sim/sim';
 import type { CrateKind } from '../sim/types';
+import { BarrelView, BruteView, CageView } from './actors';
 import { DynamicLabel, labelTexture, type LabelStyle } from './labels';
 
 interface CrateStyle {
@@ -224,6 +225,9 @@ export class PropsView {
   readonly group = new THREE.Group();
   private crates: CrateView[] = [];
   private gates: GateView[] = [];
+  private brutes: BruteView[] = [];
+  private barrels: BarrelView[] = [];
+  private cages: CageView[] = [];
 
   build(sim: Sim): void {
     this.clear();
@@ -235,6 +239,21 @@ export class PropsView {
     for (const g of sim.gates) {
       const v = new GateView(g);
       this.gates.push(v);
+      this.group.add(v.root);
+    }
+    for (const b of sim.brutes) {
+      const v = new BruteView(b);
+      this.brutes.push(v);
+      this.group.add(v.root);
+    }
+    for (const b of sim.barrels) {
+      const v = new BarrelView(b);
+      this.barrels.push(v);
+      this.group.add(v.root);
+    }
+    for (const c of sim.cages) {
+      const v = new CageView(c);
+      this.cages.push(v);
       this.group.add(v.root);
     }
     this.group.add(this.buildFinish(sim.level.length));
@@ -259,13 +278,40 @@ export class PropsView {
       }
       v.update(g, dt, time);
     }
+    for (let i = 0; i < this.brutes.length; i++) {
+      const b = sim.brutes[i];
+      const v = this.brutes[i];
+      const inView = b.z > near && b.z < far;
+      v.root.visible = inView && !v.done;
+      if (inView) v.update(b, dt, time);
+    }
+    for (let i = 0; i < this.barrels.length; i++) {
+      const b = sim.barrels[i];
+      const v = this.barrels[i];
+      const inView = b.z > near && b.z < far;
+      v.root.visible = inView && !v.done;
+      if (inView) v.update(b, time);
+    }
+    for (let i = 0; i < this.cages.length; i++) {
+      const c = sim.cages[i];
+      const v = this.cages[i];
+      const inView = c.z > near && c.z < far;
+      v.root.visible = inView && !v.done;
+      if (inView) v.update(c, dt, time);
+    }
   }
 
   clear(): void {
     for (const c of this.crates) c.dispose();
     for (const g of this.gates) g.dispose();
+    for (const b of this.brutes) b.dispose();
+    for (const b of this.barrels) b.dispose();
+    for (const c of this.cages) c.dispose();
     this.crates = [];
     this.gates = [];
+    this.brutes = [];
+    this.barrels = [];
+    this.cages = [];
     for (const child of [...this.group.children]) this.group.remove(child);
   }
 

@@ -1,41 +1,231 @@
+import { clamp } from '../core/math';
 import { Rng, hashInt } from '../core/rng';
-import { CRATE_X } from './constants';
-import type { CrateKind, GateSideDef, LevelDef } from './types';
+import { BASE_FIRE_RATE, CAGE_X, CRATE_HW, CRATE_X, ENEMY_KINDS, LANE_HALF, MAX_ENEMIES } from './constants';
+import type { CrateKind, GateSideDef, LevelDef, PackDef } from './types';
 
-type Beat = 'crates' | 'gate';
+type Beat = 'crates' | 'gate' | 'pack' | 'cage' | 'brute' | 'barrels';
+
+export interface Difficulty {
+  /** level - 1 */
+  d: number;
+  speed: number;
+  armored: number;
+  runners: number;
+  hp: number;
+  armorHp: number;
+}
+
+export function difficulty(index: number): Difficulty {
+  const d = Math.max(0, index - 1);
+  return {
+    d,
+    speed: Math.min(4.4, 3.2 + 0.06 * d),
+    armored: d >= 1 ? clamp(0.08 + 0.05 * (d - 1), 0, 0.55) : 0,
+    runners: clamp(0.06 + 0.03 * d, 0, 0.3),
+    hp: 1,
+    armorHp: 3,
+  };
+}
+
+/** Baseline squad size the generator assumes at the start (no upgrades). */
+export const BASE_SQUAD = 5;
+
+/**
+ * Generation context. `squad` is the squad size a decent player is expected to have at the
+ * current point of the level; enemy groups are sized relative to it so difficulty stays smooth.
+ */
+interface Ctx {
+  rng: Rng;
+  D: Difficulty;
+  budget: number;
+  squad: number;
+  gates: number;
+  tune: Tuning;
+}
+
+/** Balancing knobs (exposed so tests can scan them). */
+export interface Tuning {
+  /** Enemies per expected soldier: base and per-level growth. */
+  packBase: number;
+  packGrow: number;
+  hordeBase: number;
+  hordeGrow: number;
+  /**
+   * Pressure = enemy arrival rate / expected squad kill rate. Above 1 the swarm out-runs the
+   * squad's fire and reaches it. Enemy HP is derived from it.
+   */
+  packPressure: number;
+  hordePressure: number;
+  pressureGrow: number;
+}
+
+export const DEFAULT_TUNING: Tuning = {
+  packBase: 2.5,
+  packGrow: 0.3,
+  hordeBase: 8,
+  hordeGrow: 1,
+  packPressure: 0.5,
+  hordePressure: 0.85,
+  pressureGrow: 0.035,
+};
+
+const packRatio = (ctx: Ctx) => ctx.tune.packBase + ctx.tune.packGrow * ctx.D.d;
+const hordeRatio = (ctx: Ctx) => ctx.tune.hordeBase + ctx.tune.hordeGrow * ctx.D.d;
+
+/** Distance from a section's start (its trigger) to the front of its enemies. */
+const ENGAGE = 24;
+/** Crates per side along the final horde. */
+const HORDE_COLUMN = 14;
 
 /** Procedurally builds level `index` (1-based). Same index -> same level. */
-export function generateLevel(index: number): LevelDef {
+export function generateLevel(index: number, tuning: Partial<Tuning> = {}): LevelDef {
   const rng = new Rng(hashInt(index * 7919 + 17));
-  const d = index - 1;
-  const lvl: LevelDef = { index, length: 0, crates: [], gates: [], boss: index % 5 === 0 };
+  const D = difficulty(index);
+  const lvl: LevelDef = {
+    index,
+    length: 0,
+    crates: [],
+    gates: [],
+    packs: [],
+    barrels: [],
+    brutes: [],
+    cages: [],
+    boss: index % 5 === 0,
+  };
+  const tune = { ...DEFAULT_TUNING, ...tuning };
+  const ctx: Ctx = { rng, D, budget: MAX_ENEMIES - 200, squad: BASE_SQUAD, gates: 0, tune };
 
-  let z = 16;
+  lvl.sections = [];
+  let z = 14;
+  lvl.sections.push({ z, kind: 'opening', expected: ctx.squad });
+  z = crateRun(lvl, z, ctx, false, 0.8);
   for (const beat of planBeats(index, rng)) {
-    if (beat === 'crates') z = placeCrateRun(lvl, z, rng, d);
-    else z = placeGates(lvl, z, rng, d);
+    lvl.sections.push({ z, kind: beat, expected: Math.round(ctx.squad) });
+    switch (beat) {
+      case 'crates':
+        z = crateRun(lvl, z, ctx, true);
+        break;
+      case 'gate':
+        z = gates(lvl, z, ctx);
+        break;
+      case 'pack':
+        z = packBeat(lvl, z, ctx, false);
+        break;
+      case 'barrels':
+        z = packBeat(lvl, z, ctx, true);
+        break;
+      case 'cage':
+        z = cageBeat(lvl, z, ctx);
+        break;
+      case 'brute':
+        z = bruteBeat(lvl, z, ctx);
+        break;
+    }
   }
-  lvl.length = Math.round(z + 18);
+  lvl.sections.push({ z, kind: 'horde', expected: Math.round(ctx.squad) });
+  z = horde(lvl, z, ctx);
+  lvl.length = Math.round(z + 14);
   return lvl;
 }
 
 function planBeats(index: number, rng: Rng): Beat[] {
-  const beats: Beat[] = ['crates', 'gate'];
-  const extra = 2 + Math.min(3, Math.floor(index / 2));
-  for (let i = 0; i < extra; i++) beats.push(rng.chance(0.6) ? 'crates' : 'gate');
-  beats.push('crates');
+  const pool: Beat[] = ['gate', 'pack', 'crates', 'pack'];
+  if (index >= 2) pool.push('cage', 'barrels');
+  if (index >= 3) pool.push('brute');
+  if (index >= 6) pool.push('brute', 'pack', 'gate');
+  const n = 2 + Math.min(4, Math.floor((index + 1) / 2));
+  const beats: Beat[] = ['gate'];
+  let guard = 0;
+  while (beats.length < n && guard++ < 100) {
+    const b = rng.pick(pool);
+    if (b === beats[beats.length - 1]) continue;
+    beats.push(b);
+  }
+  if (!beats.includes('pack')) beats.splice(1, 0, 'pack');
   return beats;
 }
 
-function placeCrateRun(lvl: LevelDef, z: number, rng: Rng, d: number): number {
+/**
+ * Crates are priced by "payback time": the seconds of fire a new soldier needs to repay the
+ * damage spent on its crate (2.5 shots/s baseline). Deeper crates in a column cost more.
+ */
+function crateHp(ctx: Ctx, value: number, i: number, payback = 2 + 0.3 * ctx.D.d): number {
+  return Math.max(2, Math.round(value * BASE_FIRE_RATE * payback * (1 + 0.08 * i)));
+}
+
+/** Crate rewards grow with the expected squad so late-game crates still matter (+1, +2, +3...). */
+function crateValue(ctx: Ctx, i: number): number {
+  const base = Math.max(1, Math.floor(ctx.squad / 25));
+  return i % 4 === 3 && ctx.D.d >= 2 ? base + 1 : base;
+}
+
+function take(ctx: Ctx, n: number): number {
+  const got = Math.max(0, Math.min(Math.round(n), ctx.budget));
+  ctx.budget -= got;
+  return got;
+}
+
+/**
+ * Enemy HP such that a group arriving at `lineDensity` enemies per meter out-paces the expected
+ * squad's kill rate by `pressure`.
+ */
+function enemyHp(ctx: Ctx, lineDensity: number, pressure: number): number {
+  const D = ctx.D;
+  const arrival = lineDensity * D.speed * 1.4; // enemies/s reaching a halted squad (charging)
+  const avgMul = 1 + D.armored * (ENEMY_KINDS[1].hp - 1) + D.runners * (ENEMY_KINDS[2].hp - 1);
+  const dps = (ctx.squad * BASE_FIRE_RATE) / avgMul; // damage/s the expected squad deals (per base-hp unit)
+  // kill rate = dps / hp; pressure = arrival / kill rate  =>  hp = pressure * dps / arrival
+  const hp = (pressure * dps) / arrival;
+  return Math.max(D.hp, Math.round(hp * 10) / 10);
+}
+
+/** Builds a pack definition sized to `count`, centered at x with its near edge at z. */
+function pack(
+  ctx: Ctx,
+  x: number,
+  z: number,
+  trigger: number,
+  count: number,
+  pressure: number,
+  maxW = LANE_HALF * 2 - 1.4,
+): PackDef {
+  const D = ctx.D;
+  const density = clamp(1.1 + count / 600, 1.1, 2.6);
+  const w = clamp(Math.sqrt(count / density) * 1.25, 2.2, maxW);
+  const l = Math.max(1.5, count / (w * density));
+  const lim = LANE_HALF - 0.4 - w / 2;
+  const hp = enemyHp(ctx, w * density, pressure);
+  return {
+    x: clamp(x, -lim, lim),
+    z,
+    w,
+    l,
+    count,
+    armored: D.armored,
+    runners: D.runners,
+    speed: D.speed,
+    hp,
+    armorHp: hp * ENEMY_KINDS[1].hp,
+    trigger,
+  };
+}
+
+const packP = (ctx: Ctx) => ctx.tune.packPressure + ctx.tune.pressureGrow * ctx.D.d;
+const hordeP = (ctx: Ctx) => ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d;
+
+/** A column of +N crates (sometimes on both sides) with an optional power-up and an optional pack. */
+function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback?: number): number {
+  const { rng, D } = ctx;
   const both = rng.chance(0.35);
   const side = rng.sign();
-  const n = 7 + rng.int(0, 4);
-  const spacing = 2.5;
+  const n = 8 + rng.int(0, 3);
+  const spacing = 2.4;
+  let gain = 0;
   for (let i = 0; i < n; i++) {
-    const cz = z + i * spacing;
-    const hp = Math.round(2 + d * 0.6 + i * 0.35);
-    const value = d >= 4 && i % 4 === 3 ? 2 : 1;
+    const cz = z + 2 + i * spacing;
+    const value = crateValue(ctx, i);
+    const hp = crateHp(ctx, value, i, payback);
+    gain += value;
     if (both) {
       lvl.crates.push({ x: -CRATE_X, z: cz, kind: 'soldier', value, hp });
       lvl.crates.push({ x: CRATE_X, z: cz, kind: 'soldier', value, hp });
@@ -43,27 +233,151 @@ function placeCrateRun(lvl: LevelDef, z: number, rng: Rng, d: number): number {
       lvl.crates.push({ x: side * CRATE_X, z: cz, kind: 'soldier', value, hp });
     }
   }
+  ctx.squad += gain * (both ? 1.4 : 0.85);
+  const end = z + 2 + n * spacing;
   if (rng.chance(0.55)) {
     const kinds: CrateKind[] = ['rate', 'rate', 'power', 'power', 'multi'];
     const kind = rng.pick(kinds);
     const pSide = both ? rng.sign() : side;
-    lvl.crates.push({ x: pSide * CRATE_X, z: z + n * spacing + 1, kind, value: 1, hp: 10 + 4 * d });
+    lvl.crates.push({ x: pSide * CRATE_X, z: end + 1, kind, value: 1, hp: Math.round(8 + 5 * D.d) });
   }
-  return z + n * spacing + 12;
+  if (withPack && D.d >= 1) {
+    const count = take(ctx, ctx.squad * packRatio(ctx) * 0.35);
+    if (count > 0) lvl.packs.push(pack(ctx, both ? 0 : -side * 1.8, z + ENGAGE, z + 2, count, packP(ctx) * 0.8, 4.5));
+    ctx.squad -= count * 0.03;
+  }
+  return end + 14;
 }
 
-function placeGates(lvl: LevelDef, z: number, rng: Rng, d: number): number {
-  const perHit = Math.round(6 + 2.5 * d);
-  const add = (value: number): GateSideDef => ({ kind: 'add', value, perHit });
-  const mul = (value: number): GateSideDef => ({ kind: 'mul', value, perHit: 0 });
-  const templates: Array<() => [GateSideDef, GateSideDef]> = [
-    () => [add(rng.int(3, 6) + d * 2), mul(2)],
-    () => [add(-(rng.int(4, 8) + d * 3)), add(rng.int(2, 5) + d)],
-    () => [mul(2), add(-(rng.int(5, 9) + d * 3))],
-    () => [add(rng.int(1, 4) + d), add(rng.int(1, 4) + d)],
-  ];
+function gates(lvl: LevelDef, z: number, ctx: Ctx): number {
+  const { rng, D } = ctx;
+  const d = D.d;
+  const perHit = Math.round(4 + 1.5 * d);
+  const k = Math.pow(1.2, d * 0.6);
+  const grow = Math.round((6 + 3 * d) * k);
+  const add = (value: number): GateSideDef => ({ kind: 'add', value, perHit, max: Math.max(value, 0) + grow });
+  const mul = (value: number): GateSideDef => ({ kind: 'mul', value, perHit: 0, max: value });
+  const first = ctx.gates++ === 0;
+  const templates: Array<() => [GateSideDef, GateSideDef]> = first
+    ? [
+        () => [add(Math.round((rng.int(3, 6) + d * 2) * k)), mul(2)],
+        () => [mul(2), add(-Math.round((rng.int(5, 9) + d * 3) * k))],
+      ]
+    : [
+        () => [add(-Math.round((rng.int(4, 8) + d * 3) * k)), add(Math.round((rng.int(2, 5) + d) * k))],
+        () => [add(Math.round((rng.int(1, 4) + d) * k)), add(Math.round((rng.int(1, 4) + d) * k))],
+        () => [add(-Math.round((rng.int(8, 14) + d * 3) * k)), add(-Math.round((rng.int(2, 5) + d) * k))],
+      ];
   let [a, b] = rng.pick(templates)();
   if (rng.chance(0.5)) [a, b] = [b, a];
-  lvl.gates.push({ z: z + 4, left: a, right: b });
-  return z + 18;
+  const gz = z + 18;
+  lvl.gates.push({ z: gz, left: a, right: b });
+  const outcome = (g: GateSideDef) =>
+    g.kind === 'mul' ? ctx.squad * (g.value - 1) : Math.min(g.max, g.value + (g.max - g.value) * 0.85);
+  ctx.squad = Math.max(BASE_SQUAD, ctx.squad + Math.max(outcome(a), outcome(b)));
+  return gz + 6;
+}
+
+function sideCrates(lvl: LevelDef, ctx: Ctx, side: number, z: number, n: number): void {
+  for (let i = 0; i < n; i++) {
+    const value = crateValue(ctx, i);
+    lvl.crates.push({ x: side * CRATE_X, z: z + i * 2.4, kind: 'soldier', value, hp: crateHp(ctx, value, i) });
+    ctx.squad += value;
+  }
+}
+
+function packBeat(lvl: LevelDef, z: number, ctx: Ctx, barrels: boolean): number {
+  const { rng, D } = ctx;
+  const count = take(ctx, ctx.squad * packRatio(ctx) * (barrels ? 1.6 : 1));
+  if (count === 0) return z;
+  const p = pack(ctx, rng.range(-2.5, 2.5), z + ENGAGE, z, count, packP(ctx));
+  lvl.packs.push(p);
+  sideCrates(lvl, ctx, p.x > 0 ? -1 : 1, z + 2, 5 + rng.int(0, 2));
+  if (barrels) {
+    const nb = 2 + (D.d >= 6 ? 1 : 0);
+    for (let i = 0; i < nb; i++) {
+      lvl.barrels.push({ x: clamp(p.x + (i - (nb - 1) / 2) * 2.4, -LANE_HALF + 0.8, LANE_HALF - 0.8), z: p.z - 1.8 });
+    }
+    lvl.barrels.push({ x: p.x, z: p.z + p.l * 0.5 });
+  }
+  ctx.squad = Math.max(BASE_SQUAD, ctx.squad - count * 0.02);
+  return p.z + p.l + 6;
+}
+
+function cageBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
+  const { rng, D } = ctx;
+  const side = rng.sign();
+  const value = Math.max(4, Math.round(ctx.squad * 0.4));
+  lvl.cages.push({ x: side * CAGE_X, z: z + 14, value, hp: Math.round(value * (2.5 + 0.5 * D.d) + 6) });
+  const count = take(ctx, ctx.squad * packRatio(ctx) * 0.7);
+  let end = z + 30;
+  if (count > 0) {
+    const p = pack(ctx, -side * 2.2, z + ENGAGE, z, count, packP(ctx), 5.5);
+    lvl.packs.push(p);
+    end = p.z + p.l + 6;
+  }
+  ctx.squad += value - count * 0.02;
+  return end;
+}
+
+function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
+  const { rng, D } = ctx;
+  const nb = D.d >= 7 ? 2 : 1;
+  const hp = Math.round(ctx.squad * (2.5 + 0.3 * D.d) + 20);
+  for (let i = 0; i < nb; i++) {
+    lvl.brutes.push({ x: nb === 1 ? rng.range(-2, 2) : i === 0 ? -2.4 : 2.4, z: z + ENGAGE - 2 + i * 3, hp, trigger: z });
+  }
+  const count = take(ctx, ctx.squad * packRatio(ctx) * 0.5);
+  if (count > 0) lvl.packs.push(pack(ctx, 0, z + ENGAGE + 2, z, count, packP(ctx) * 0.8));
+  sideCrates(lvl, ctx, rng.sign(), z + 2, 5);
+  ctx.squad = Math.max(BASE_SQUAD, ctx.squad - nb * 2 - count * 0.02);
+  return z + ENGAGE + 16;
+}
+
+/** The final, big swarm: waves between two long crate columns, plus a rescue cage. */
+function horde(lvl: LevelDef, z: number, ctx: Ctx): number {
+  const { rng, D } = ctx;
+  // the cage and the crate columns of this section are usually collected before/while fighting
+  const cageValue = Math.max(6, Math.round(ctx.squad * 0.5));
+  const colValues: number[] = [];
+  for (let i = 0; i < HORDE_COLUMN; i++) colValues.push(crateValue(ctx, i));
+  ctx.squad += cageValue + colValues.reduce((a, b) => a + b, 0) * 0.25;
+  lvl.expectedSquad = Math.round(ctx.squad);
+  lvl.hordeZ = z;
+  const total = take(ctx, ctx.squad * hordeRatio(ctx));
+  const waves = clamp(1 + Math.floor(total / 900), 1, 4);
+  const innerW = 2 * (CRATE_X - CRATE_HW) - 0.4;
+  let wz = z + ENGAGE + 2;
+  for (let w = 0; w < waves; w++) {
+    const count = Math.round(total / waves);
+    const density = clamp(2.2 + count / 2000, 2.2, 2.9);
+    const l = count / (innerW * density);
+    const hp = enemyHp(ctx, innerW * density, hordeP(ctx));
+    lvl.packs.push({
+      x: 0,
+      z: wz,
+      w: innerW,
+      l,
+      count,
+      armored: D.armored,
+      runners: D.runners,
+      speed: D.speed,
+      hp,
+      armorHp: hp * ENEMY_KINDS[1].hp,
+      trigger: z,
+    });
+    wz += l + 8;
+  }
+  const cageSide = rng.sign();
+  const cageZ = z + 8;
+  lvl.cages.push({ x: cageSide * CAGE_X, z: cageZ, value: cageValue, hp: Math.round(cageValue * 2.5 + 10 + 2 * D.d) });
+  for (let i = 0; i < HORDE_COLUMN; i++) {
+    const cz = z + 2 + i * 2.4;
+    const value = colValues[i];
+    for (const s of [-1, 1]) {
+      if (s === cageSide && Math.abs(cz - cageZ) < 2) continue;
+      lvl.crates.push({ x: s * CRATE_X, z: cz, kind: 'soldier', value, hp: crateHp(ctx, value, i) });
+    }
+  }
+  return wz + 6;
 }

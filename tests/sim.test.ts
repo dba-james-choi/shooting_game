@@ -58,7 +58,7 @@ describe('sim: gates', () => {
   it('applies the gate on the side the squad passes', () => {
     const sim = makeSim(
       emptyLevel(200, {
-        gates: [{ z: 30, left: { kind: 'add', value: -3, perHit: 1000 }, right: { kind: 'mul', value: 2, perHit: 0 } }],
+        gates: [{ z: 30, left: { kind: 'add', value: -3, perHit: 1000, max: 0 }, right: { kind: 'mul', value: 2, perHit: 0, max: 2 } }],
       }),
     );
     run(sim, 2.5, 12, (s) => s.gates[0].passed);
@@ -69,7 +69,7 @@ describe('sim: gates', () => {
   it('shooting an add-gate raises its value', () => {
     const sim = makeSim(
       emptyLevel(200, {
-        gates: [{ z: 30, left: { kind: 'add', value: -10, perHit: 1 }, right: { kind: 'add', value: 1, perHit: 1 } }],
+        gates: [{ z: 30, left: { kind: 'add', value: -10, perHit: 1, max: 50 }, right: { kind: 'add', value: 1, perHit: 1, max: 50 } }],
       }),
     );
     run(sim, -2.5, 12, (s) => s.gates[0].passed);
@@ -80,7 +80,7 @@ describe('sim: gates', () => {
   it('a negative gate that removes everyone loses the level', () => {
     const sim = makeSim(
       emptyLevel(200, {
-        gates: [{ z: 12, left: { kind: 'add', value: -50, perHit: 0 }, right: { kind: 'add', value: -50, perHit: 0 } }],
+        gates: [{ z: 12, left: { kind: 'add', value: -50, perHit: 0, max: -50 }, right: { kind: 'add', value: -50, perHit: 0, max: -50 } }],
       }),
     );
     run(sim, 0, 10, (s) => s.state !== 'running');

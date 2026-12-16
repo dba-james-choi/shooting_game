@@ -16,6 +16,8 @@ export interface GateSideDef {
   value: number;
   /** Damage needed to raise an 'add' gate by +1. 0 = cannot be changed by shooting. */
   perHit: number;
+  /** Highest value shooting can raise an 'add' gate to. */
+  max: number;
 }
 
 export interface GateDef {
@@ -24,13 +26,64 @@ export interface GateDef {
   right: GateSideDef;
 }
 
+/** 0 = imp, 1 = armored, 2 = runner. */
+export type EnemyKind = 0 | 1 | 2;
+
+/** A rectangle of enemies that wakes up as a group. */
+export interface PackDef {
+  x: number;
+  /** Near edge of the pack. */
+  z: number;
+  w: number;
+  l: number;
+  count: number;
+  /** Fractions of armored / runner enemies. */
+  armored: number;
+  runners: number;
+  speed: number;
+  /** Hit points of a basic enemy / an armored one. */
+  hp: number;
+  armorHp: number;
+  /** The group wakes up when the squad center passes this z. */
+  trigger: number;
+}
+
+export interface BarrelDef {
+  x: number;
+  z: number;
+}
+
+export interface BruteDef {
+  x: number;
+  z: number;
+  hp: number;
+  trigger: number;
+}
+
+export interface CageDef {
+  x: number;
+  z: number;
+  value: number;
+  hp: number;
+}
+
 export interface LevelDef {
   index: number;
   /** z of the finish line. */
   length: number;
   crates: CrateDef[];
   gates: GateDef[];
+  packs: PackDef[];
+  barrels: BarrelDef[];
+  brutes: BruteDef[];
+  cages: CageDef[];
   boss: boolean;
+  /** Generator's estimate of the squad size when the final horde starts (balancing aid). */
+  expectedSquad?: number;
+  /** z where the final horde section starts. */
+  hordeZ?: number;
+  /** Section starts with the generator's expected squad size (balancing aid). */
+  sections?: { z: number; kind: string; expected: number }[];
 }
 
 export interface SimConfig {
@@ -52,6 +105,11 @@ export type SimEventType =
   | 'join'
   | 'soldierDie'
   | 'powerup'
+  | 'explode'
+  | 'bruteSmash'
+  | 'bruteDie'
+  | 'cageBreak'
+  | 'wave'
   | 'win'
   | 'lose';
 

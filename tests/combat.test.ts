@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { CAGE_X } from '../src/sim/constants';
+import type { PackDef } from '../src/sim/types';
+import { emptyLevel, makeSim, run } from './helpers';
+
+function packDef(extra: Partial<PackDef>): PackDef {
+  return {
+    x: 0,
+    z: 20,
+    w: 4,
+    l: 4,
+    count: 30,
+    armored: 0,
+    runners: 0,
+    speed: 3,
+    hp: 1,
+    armorHp: 3,
+    trigger: 0,
+    ...extra,
+  };
+}
+
+describe('sim: enemies', () => {
+  it('spawns packs dormant until their trigger', () => {
+    const sim = makeSim(emptyLevel(300, { packs: [packDef({ z: 80, trigger: 50 })] }));
+    expect(sim.aliveEnemies).toBe(30);
+    run(sim, 0, 1);
+    expect(sim.groups[0].active).toBe(false);
+    run(sim, 0, 15, (s) => s.groups[0].active);
+    expect(sim.groups[0].active).toBe(true);
+    expect(sim.cz).toBeGreaterThanOrEqual(50);
+  });
+
+  it('bullets kill enemies and award coins', () => {
+    const sim = makeSim(emptyLevel(300, { packs: [packDef({ count: 20, z: 22 })] }), { startSoldiers: 20 });
+    run(sim, 0, 20, (s) => s.aliveEnemies === 0);
+    expect(sim.aliveEnemies).toBe(0);
+    expect(sim.stats.kills).toBe(20);
+    expect(sim.stats.coins).toBe(20);
+  });
+
+  it('enemies that reach the squad trade 1:1 with soldiers', () => {
+    const sim = makeSim(emptyLevel(300, { packs: [packDef({ count: 12, z: 6, hp: 500 })] }), { startSoldiers: 30 });
+    run(sim, 0, 12, (s) => s.aliveEnemies === 0);
+    expect(sim.aliveEnemies).toBe(0);
+    expect(sim.count).toBe(18);
+    expect(sim.stats.soldiersLost).toBe(12);
+  });
+
+  it('the squad holds position while enemies are close', () => {
+    const sim = makeSim(emptyLevel(300, { packs: [packDef({ count: 40, z: 14, hp: 50, speed: 0.5 })] }), {
+      startSoldiers: 5,
+    });
+    run(sim, 0, 3);
+    expect(sim.halted).toBe(true);
+    expect(sim.speed).toBeLessThan(0.5);
+  });
+
+  it('losing every soldier to the swarm loses the level', () => {
+    const sim = makeSim(emptyLevel(300, { packs: [packDef({ count: 200, z: 8, hp: 1000 })] }), { startSoldiers: 5 });
+    run(sim, 0, 20, (s) => s.state !== 'running');
+    expect(sim.state).toBe('lost');
+  });
+});
+
+describe('sim: barrels, brutes, cages', () => {
+  it('a shot barrel explodes and clears nearby enemies', () => {
+    const sim = makeSim(
+      emptyLevel(300, {
+        packs: [packDef({ count: 40, z: 24, w: 3, l: 2, hp: 1000, speed: 0.01 })],
+        barrels: [{ x: 0, z: 23.4 }],
+      }),
+      { startSoldiers: 10 },
+    );
+    run(sim, 0, 6, (s) => s.events.some((e) => e.type === 'explode'));
+    expect(sim.events.some((e) => e.type === 'explode')).toBe(true);
+    expect(sim.aliveEnemies).toBe(0);
+  });
+
+  it('a brute smashes several soldiers at once', () => {
+    const sim = makeSim(emptyLevel(300, { brutes: [{ x: 0, z: 9, hp: 1e6, trigger: 0 }] }), { startSoldiers: 60 });
+    run(sim, 0, 6, (s) => s.events.some((e) => e.type === 'bruteSmash'));
+    const smash = sim.events.find((e) => e.type === 'bruteSmash');
+    expect(smash).toBeDefined();
+    expect(smash!.value).toBeGreaterThan(1);
+    expect(sim.count).toBe(60 - smash!.value);
+  });
+
+  it('shooting a brute down awards coins', () => {
+    const sim = makeSim(emptyLevel(300, { brutes: [{ x: 0, z: 25, hp: 30, trigger: 0 }] }), { startSoldiers: 20 });
+    run(sim, 0, 10, (s) => s.brutes[0].state === 'dead');
+    expect(sim.brutes[0].state).toBe('dead');
+    expect(sim.stats.coins).toBeGreaterThan(0);
+  });
+
+  it('breaking a cage rescues its soldiers', () => {
+    const sim = makeSim(emptyLevel(300, { cages: [{ x: -CAGE_X, z: 22, value: 12, hp: 20 }] }));
+    run(sim, -CAGE_X, 10, (s) => !s.cages[0].alive);
+    expect(sim.cages[0].alive).toBe(false);
+    expect(sim.count).toBe(17);
+    expect(sim.stats.rescued).toBe(12);
+  });
+});

@@ -5,3 +5,4 @@ dist/
 coverage/
 .vite/
 qa-artifacts/
+balance-report.txt

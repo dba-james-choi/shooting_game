@@ -74,3 +74,53 @@ export function impGeometry(body = '#d7263d', belly = '#ff6f6f', horn = '#ffe9b8
     { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [0.1, 0.5, -0.27] },
   ]);
 }
+
+/** Armored imp: steel helmet + small shield. */
+export function armoredGeometry(): THREE.BufferGeometry {
+  return bake([
+    { geo: ico(0.33, 0), color: '#a51d33', pos: [0, 0.42, 0], scale: [1, 1.12, 0.95] },
+    { geo: ico(0.18, 0), color: '#e85a66', pos: [0, 0.34, -0.19], scale: [1, 1.1, 0.55] },
+    { geo: dome(0.3), color: '#8e98ab', pos: [0, 0.6, 0], scale: [1, 0.9, 1] },
+    { geo: box(0.07, 0.07, 0.07), color: '#c9d1e0', pos: [0, 0.88, 0] },
+    { geo: cone(0.06, 0.2, 4), color: '#d9dee8', pos: [-0.2, 0.76, 0], rot: [0, 0, 0.7] },
+    { geo: cone(0.06, 0.2, 4), color: '#d9dee8', pos: [0.2, 0.76, 0], rot: [0, 0, -0.7] },
+    { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [-0.1, 0.5, -0.29] },
+    { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [0.1, 0.5, -0.29] },
+    { geo: box(0.42, 0.44, 0.07), color: '#6f7a90', pos: [0.05, 0.36, -0.36] },
+    { geo: box(0.3, 0.06, 0.08), color: '#c9d1e0', pos: [0.05, 0.42, -0.4] },
+  ]);
+}
+
+/** Runner: small, orange and spiky. */
+export function runnerGeometry(): THREE.BufferGeometry {
+  return bake([
+    { geo: ico(0.27, 0), color: '#ff7a1f', pos: [0, 0.34, 0], scale: [0.9, 1.05, 1.15] },
+    { geo: ico(0.14, 0), color: '#ffc36b', pos: [0, 0.3, -0.18], scale: [1, 1, 0.55] },
+    { geo: cone(0.06, 0.26, 4), color: '#3b1a0a', pos: [0, 0.6, 0.06], rot: [-0.6, 0, 0] },
+    { geo: cone(0.05, 0.22, 4), color: '#3b1a0a', pos: [0, 0.52, 0.22], rot: [-1.1, 0, 0] },
+    { geo: new THREE.OctahedronGeometry(0.055), color: '#ffffff', pos: [-0.09, 0.42, -0.24] },
+    { geo: new THREE.OctahedronGeometry(0.055), color: '#ffffff', pos: [0.09, 0.42, -0.24] },
+  ]);
+}
+
+/** Brute: a big horned bruiser with a club (~2.3m tall). */
+export function bruteGeometry(): THREE.BufferGeometry {
+  return bake([
+    { geo: box(0.32, 0.6, 0.36), color: '#4a1426', pos: [-0.3, 0.3, 0] },
+    { geo: box(0.32, 0.6, 0.36), color: '#4a1426', pos: [0.3, 0.3, 0] },
+    { geo: ico(0.78, 1), color: '#8c1d3c', pos: [0, 1.25, 0], scale: [1.05, 0.95, 0.85] },
+    { geo: ico(0.5, 0), color: '#d65a6d', pos: [0, 1.15, -0.45], scale: [1, 0.9, 0.5] },
+    { geo: ico(0.42, 1), color: '#9e2445', pos: [0, 2.0, -0.12] },
+    { geo: cone(0.12, 0.55, 5), color: '#fff0c8', pos: [-0.32, 2.38, -0.05], rot: [0, 0, 0.55] },
+    { geo: cone(0.12, 0.55, 5), color: '#fff0c8', pos: [0.32, 2.38, -0.05], rot: [0, 0, -0.55] },
+    { geo: new THREE.OctahedronGeometry(0.09), color: '#fff27a', pos: [-0.15, 2.05, -0.5] },
+    { geo: new THREE.OctahedronGeometry(0.09), color: '#fff27a', pos: [0.15, 2.05, -0.5] },
+    { geo: box(0.36, 0.1, 0.1), color: '#2b0a14', pos: [0, 1.85, -0.5] },
+    { geo: box(0.28, 0.85, 0.28), color: '#7a1834', pos: [-0.85, 1.25, -0.1], rot: [0.3, 0, 0.25] },
+    { geo: box(0.28, 0.85, 0.28), color: '#7a1834', pos: [0.85, 1.25, -0.25], rot: [0.9, 0, -0.2] },
+    { geo: cyl(0.12, 0.22, 1.5, 7), color: '#6b4a2b', pos: [0.95, 1.35, -0.95], rot: [1.25, 0, 0] },
+    { geo: ico(0.3, 0), color: '#5a3d22', pos: [0.95, 1.2, -1.6] },
+    { geo: cone(0.07, 0.25, 4), color: '#d9dee8', pos: [1.18, 1.25, -1.6], rot: [0, 0, -1.57] },
+    { geo: cone(0.07, 0.25, 4), color: '#d9dee8', pos: [0.72, 1.25, -1.6], rot: [0, 0, 1.57] },
+  ]);
+}

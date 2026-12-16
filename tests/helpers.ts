@@ -5,7 +5,7 @@ import type { LevelDef, SimConfig } from '../src/sim/types';
 export const DT = 1 / 60;
 
 export function emptyLevel(length = 120, extra: Partial<LevelDef> = {}): LevelDef {
-  return { index: 1, length, crates: [], gates: [], boss: false, ...extra };
+  return { index: 1, length, crates: [], gates: [], packs: [], barrels: [], brutes: [], cages: [], boss: false, ...extra };
 }
 
 export function makeSim(level: LevelDef, cfg: Partial<SimConfig> = {}): Sim {

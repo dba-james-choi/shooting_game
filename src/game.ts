@@ -1,3 +1,4 @@
+import { botTarget } from './sim/bot';
 import { BASE_DAMAGE, BASE_FIRE_RATE, LANE_HALF } from './sim/constants';
 import { generateLevel } from './sim/level';
 import { Sim } from './sim/sim';
@@ -54,14 +55,18 @@ export class Game {
   private resultDelay = -1;
   private pendingResult: boolean | null = null;
   private hintShown = false;
+  /** When true the built-in bot steers (debug / attract mode: `?auto=1`). */
+  autopilot = false;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, inputRoot: HTMLElement) {
     this.renderer = new GameRenderer(canvas);
     this.hud = new Hud(uiRoot);
     this.input = new Input(inputRoot);
     this.save = loadSave();
-    const forced = Number(new URLSearchParams(location.search).get('level'));
+    const params = new URLSearchParams(location.search);
+    const forced = Number(params.get('level'));
     if (forced >= 1) this.save.level = Math.floor(forced);
+    this.autopilot = params.get('auto') === '1';
 
     this.hud.onPlay = () => this.play();
     this.hud.onNext = () => {
@@ -132,15 +137,20 @@ export class Game {
       const steps = Math.max(1, Math.ceil(dt * 60 - 0.01));
       const h = dt / steps;
       for (let i = 0; i < steps; i++) {
+        if (this.autopilot && sim.state === 'running') this.input.targetX = botTarget(sim);
         this.input.update(h, sim.maxCx());
         sim.step(h, { targetX: this.input.targetX });
       }
       if (this.input.dragging || Math.abs(this.input.targetX) > 0.5) this.hud.showHint(false);
     }
     this.processEvents(sim.events);
+    this.renderer.consumeBuffers(sim);
     sim.events.length = 0;
+    sim.deathCount = 0;
+    sim.hitCount = 0;
     sim.shotsFired = 0;
     sim.propHits = 0;
+    sim.enemyHits = 0;
 
     if (this.resultDelay >= 0) {
       this.resultDelay -= dt;
@@ -159,13 +169,31 @@ export class Game {
     this.updateHud();
   }
 
+  /** Debug helper: advances the simulation quickly without rendering every frame. */
+  fastForward(seconds: number): void {
+    const sim = this.sim;
+    if (this.mode === 'menu') this.play();
+    const h = 1 / 60;
+    for (let t = 0; t < seconds && sim.state === 'running'; t += h) {
+      if (this.autopilot) this.input.targetX = botTarget(sim);
+      this.input.update(h, sim.maxCx());
+      sim.step(h, { targetX: this.input.targetX });
+      // keep only the events that change the game flow
+      const flow = sim.events.filter((e) => e.type === 'win' || e.type === 'lose');
+      sim.events.length = 0;
+      sim.deathCount = 0;
+      sim.hitCount = 0;
+      if (flow.length) this.processEvents(flow);
+    }
+  }
+
   private processEvents(events: readonly SimEvent[]): void {
     if (events.length === 0) return;
     this.renderer.handleEvents(events);
     for (const e of events) {
       switch (e.type) {
         case 'join': {
-          if (e.value <= 0) break;
+          if (e.value <= 0 || e.tag === 'cage') break;
           const p = this.renderer.project(e.x, 1.4, e.z);
           if (p.visible) this.hud.floatText(`+${e.value}`, p.x, p.y, 'blue');
           break;
@@ -175,6 +203,19 @@ export class Game {
           if (p.visible) this.hud.floatText(POWERUP_TEXT[e.tag] ?? 'POWER UP!', p.x, p.y, 'gold big');
           break;
         }
+        case 'cageBreak': {
+          const p = this.renderer.project(e.x, 2.4, e.z);
+          if (p.visible) this.hud.floatText(`+${e.value} 구출!`, p.x, p.y, 'green big');
+          break;
+        }
+        case 'bruteDie': {
+          const p = this.renderer.project(e.x, 2.6, e.z);
+          if (p.visible) this.hud.floatText('KO!', p.x, p.y, 'gold big');
+          break;
+        }
+        case 'wave':
+          this.hud.banner(e.value >= 400 ? '대군이 몰려온다!' : '적 출현!');
+          break;
         case 'gatePass': {
           const p = this.renderer.project(e.x, 2.2, e.z);
           const txt = e.value >= 0 ? `+${e.value}` : `${e.value}`;

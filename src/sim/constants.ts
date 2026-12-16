@@ -12,17 +12,17 @@ export const ENEMY_R = 0.3;
 export const FORMATION_C = 0.37;
 export const MAX_SOLDIERS = 600;
 
-export const SQUAD_SPEED = 5.2;
+export const SQUAD_SPEED = 4.6;
 export const LATERAL_SPEED = 15;
 
 export const MAX_BULLETS = 3200;
 /** Max bullets spawned per second. Above this, bullets get proportionally more damage instead. */
 export const BULLET_BUDGET = 1500;
 export const BULLET_SPEED = 44;
-export const BULLET_RANGE = 36;
+export const BULLET_RANGE = 28;
 export const BULLET_R = 0.1;
 
-export const BASE_FIRE_RATE = 3; // shots per second per soldier
+export const BASE_FIRE_RATE = 2.5; // shots per second per soldier
 export const BASE_DAMAGE = 1;
 
 /** Crate half extents (x, z) and the lateral offset of crate columns. */
@@ -32,3 +32,36 @@ export const CRATE_X = LANE_HALF - 0.72;
 
 /** Gate panels span the lane, split at x = 0. */
 export const GATE_HD = 0.18;
+
+// ---- enemies ----
+export const MAX_ENEMIES = 6000;
+/** Groups wake up and start marching when the squad gets this close. */
+export const ACTIVATE_DIST = 44;
+/** The squad holds position while active enemies are within this distance ahead. */
+export const HOLD_DIST = 9;
+/** Enemies that fall this far behind the squad are dropped. */
+export const BEHIND_CULL = 14;
+export const GRID_CELL = 0.8;
+export const GRID_BACK = 16;
+export const GRID_AHEAD = 72;
+
+/** Per enemy kind: radius, speed multiplier, coin value. Index = EnemyKind. */
+export const ENEMY_KINDS = [
+  { r: 0.3, speed: 1.0, coins: 1, hp: 1 }, // imp
+  { r: 0.34, speed: 0.85, coins: 3, hp: 3 }, // armored (hp is a multiplier on the pack's base hp)
+  { r: 0.27, speed: 1.65, coins: 1, hp: 0.7 }, // runner
+] as const;
+
+export const BARREL_R = 0.45;
+export const BARREL_HP = 3;
+export const EXPLOSION_R = 4.2;
+
+export const BRUTE_R = 0.95;
+export const BRUTE_SPEED = 1.5;
+export const BRUTE_REACH = 1.6;
+export const BRUTE_SMASH_R = 2.0;
+export const BRUTE_COINS = 15;
+
+export const CAGE_HW = 1.0;
+export const CAGE_HD = 0.8;
+export const CAGE_X = LANE_HALF - 1.1;

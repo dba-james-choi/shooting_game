@@ -24,6 +24,7 @@ export class Hud {
   private readonly start: HTMLElement;
   private readonly result: HTMLElement;
   private readonly hint: HTMLElement;
+  private readonly bannerEl: HTMLElement;
   private lastCount = -1;
 
   constructor(root: HTMLElement) {
@@ -34,6 +35,7 @@ export class Hud {
       </div>
       <div class="squad-count" data-count>0</div>
       <div class="fx-layer"></div>
+      <div class="banner hidden" data-banner></div>
       <div class="hint hidden"><div class="hand">👆</div><span>좌우로 드래그해서 이동</span></div>
       <div class="overlay start">
         <div class="logo"><span class="l1">BRIDGE</span><span class="l2">BLITZ</span></div>
@@ -54,6 +56,8 @@ export class Hud {
     this.start = el(root, '.overlay.start');
     this.result = el(root, '.overlay.result');
     this.hint = el(root, '.hint');
+    this.bannerEl = el(root, '[data-banner]');
+    this.bannerEl.addEventListener('animationend', () => this.bannerEl.classList.add('hidden'));
     el(root, '[data-play]').addEventListener('click', () => this.onPlay());
     el(root, '[data-result-btn]').addEventListener('click', () => {
       if (this.result.dataset.won === '1') this.onNext();
@@ -93,6 +97,14 @@ export class Hud {
     d.style.top = `${y}px`;
     d.addEventListener('animationend', () => d.remove());
     this.fx.appendChild(d);
+  }
+
+  banner(text: string): void {
+    this.bannerEl.textContent = text;
+    this.bannerEl.classList.remove('hidden');
+    this.bannerEl.style.animation = 'none';
+    void this.bannerEl.offsetWidth;
+    this.bannerEl.style.animation = '';
   }
 
   showHint(on: boolean): void {
