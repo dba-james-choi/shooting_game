@@ -22,7 +22,7 @@ export const UPGRADES: UpgradeDef[] = [
     name: '시작 병력',
     icon: '🪖',
     effect: (l) => `${startSoldiers(l)} → ${startSoldiers(l + 1)}명`,
-    cost: (l) => Math.round(50 * Math.pow(1.32, l)),
+    cost: (l) => Math.round(50 * Math.pow(1.28, l)),
     max: 40,
   },
   {
@@ -30,7 +30,7 @@ export const UPGRADES: UpgradeDef[] = [
     name: '연사 속도',
     icon: '⚡',
     effect: (l) => `+${Math.round(rateMul(l + 1) * 100 - 100)}%`,
-    cost: (l) => Math.round(70 * Math.pow(1.36, l)),
+    cost: (l) => Math.round(70 * Math.pow(1.3, l)),
     max: 40,
   },
   {
@@ -38,7 +38,7 @@ export const UPGRADES: UpgradeDef[] = [
     name: '화력',
     icon: '💥',
     effect: (l) => `+${Math.round(damageMul(l + 1) * 100 - 100)}%`,
-    cost: (l) => Math.round(70 * Math.pow(1.36, l)),
+    cost: (l) => Math.round(70 * Math.pow(1.3, l)),
     max: 40,
   },
 ];

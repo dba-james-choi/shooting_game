@@ -243,10 +243,11 @@ function pack(
  * final fights with fewer soldiers than the expected-squad model predicts (bigger, pricier crates and
  * gates get collected less completely), so the final horde and the boss are sized for a smaller squad.
  */
-const lateFactor = (D: Difficulty) => (D.d < 12 ? 1 : Math.max(0.55, 1 - 0.03 * (D.d - 12)));
+const lateFactor = (D: Difficulty) => (D.d < 12 ? 1 : Math.max(0.45, 1 - 0.035 * (D.d - 12)));
 
 const packP = (ctx: Ctx) => Math.min(0.52, ctx.tune.packPressure + ctx.tune.pressureGrow * 0.75 * ctx.D.d);
-const hordeP = (ctx: Ctx) => Math.min(0.74, ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d);
+const hordeP = (ctx: Ctx) =>
+  Math.min(0.74 - 0.01 * Math.max(0, ctx.D.d - 18), ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d);
 
 /** A column of +N crates (sometimes on both sides) with an optional power-up and an optional pack. */
 function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback?: number): number {
@@ -371,7 +372,7 @@ function cageBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
 function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const { rng, D } = ctx;
   const nb = D.d >= 7 ? 2 : 1;
-  const hp = Math.round((ctx.squad * (0.8 + 0.05 * D.d) + 8) * ctx.fire);
+  const hp = Math.round((ctx.squad * lateFactor(D) * (0.8 + 0.05 * D.d) + 8) * ctx.fire);
   for (let i = 0; i < nb; i++) {
     lvl.brutes.push({ x: nb === 1 ? rng.range(-2, 2) : i === 0 ? -2.4 : 2.4, z: z + ENGAGE - 2 + i * 3, hp, trigger: z });
   }
