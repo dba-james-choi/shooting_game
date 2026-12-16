@@ -1,5 +1,16 @@
+import { Music } from './audio/music';
 import { haptic, Sfx } from './audio/sfx';
-import { buyUpgrade, levelReward, loadSave, simConfig, storeSave, type SaveData, type UpgradeId } from './meta';
+import {
+  buyUpgrade,
+  levelReward,
+  loadSave,
+  reviveCost,
+  reviveSoldiers,
+  simConfig,
+  storeSave,
+  type SaveData,
+  type UpgradeId,
+} from './meta';
 import { botTarget } from './sim/bot';
 import { LANE_HALF } from './sim/constants';
 import { generateLevel } from './sim/level';
@@ -9,7 +20,10 @@ import { GameRenderer } from './render/renderer';
 import { Hud, type ResultInfo } from './ui/hud';
 import { Input } from './ui/input';
 
-export type Mode = 'menu' | 'playing' | 'paused' | 'result';
+export type Mode = 'menu' | 'playing' | 'paused' | 'revive' | 'result';
+
+/** Seconds the player has to decide whether to continue after a defeat. */
+const REVIVE_TIME = 8;
 
 const POWERUP_TEXT: Record<string, string> = {
   rate: 'RAPID FIRE!',
@@ -23,6 +37,7 @@ export class Game {
   readonly hud: Hud;
   readonly input: Input;
   readonly sfx = new Sfx();
+  readonly music = new Music();
   sim!: Sim;
   mode: Mode = 'menu';
   save: SaveData;
@@ -33,6 +48,12 @@ export class Game {
   private resultDelay = -1;
   private pendingResult: boolean | null = null;
   private hintShown = false;
+  // continue-after-defeat state (once per level)
+  private revived = false;
+  private reviveDelay = -1;
+  private reviveTimer = -1;
+  /** sim.stats.coins already paid out (kill coins banked when the player revived). */
+  private bankedStatCoins = 0;
   private readonly forcedLevel: number;
   /** Level the player is on. `save.level` is the furthest level unlocked (a ?level=N override is not saved). */
   private current: number;
@@ -59,13 +80,21 @@ export class Game {
     }
     this.sfx.setMuted(this.save.muted);
     this.hud.setMuted(this.save.muted);
+    this.music.setMuted(this.save.musicMuted);
+    this.hud.setMusicMuted(this.save.musicMuted);
     this.bindUi();
+  }
+
+  /** Must run inside a user gesture: unlocks WebAudio for effects and music. */
+  private unlockAudio(): void {
+    this.sfx.unlock();
+    this.music.attach(this.sfx.context, this.sfx.output);
   }
 
   private bindUi(): void {
     const hud = this.hud;
     hud.onPlay = () => {
-      this.sfx.unlock();
+      this.unlockAudio();
       this.sfx.click();
       this.play();
     };
@@ -90,8 +119,21 @@ export class Game {
       this.loadLevel(this.sim.level.index);
       this.play();
     };
+    hud.onToggleMusic = () => {
+      this.unlockAudio();
+      this.save.musicMuted = !this.save.musicMuted;
+      this.music.setMuted(this.save.musicMuted);
+      hud.setMusicMuted(this.save.musicMuted);
+      storeSave(this.save);
+      this.sfx.click();
+    };
+    hud.onRevive = () => this.acceptRevive();
+    hud.onSkipRevive = () => {
+      this.sfx.click();
+      this.declineRevive();
+    };
     hud.onToggleSound = () => {
-      this.sfx.unlock();
+      this.unlockAudio();
       this.save.muted = !this.save.muted;
       this.sfx.setMuted(this.save.muted);
       hud.setMuted(this.save.muted);
@@ -103,6 +145,10 @@ export class Game {
     window.addEventListener('resize', () => this.renderer.resize());
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      if (e.code === 'Escape' && this.mode === 'revive') {
+        this.declineRevive();
+        return;
+      }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (this.mode === 'playing') this.pause();
         else if (this.mode === 'paused') this.resume();
@@ -112,13 +158,13 @@ export class Game {
       // a focused button handles Enter/Space itself (e.g. a shop card)
       if ((e.target as HTMLElement | null)?.closest?.('button')) return;
       if (this.mode === 'playing' || (this.mode === 'result' && this.pendingResult !== null)) return;
-      this.sfx.unlock();
+      this.unlockAudio();
       if (this.hud.confirm()) e.preventDefault();
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'playing') this.pause();
     });
-    window.addEventListener('pointerdown', () => this.sfx.unlock(), { once: true });
+    window.addEventListener('pointerdown', () => this.unlockAudio(), { once: true });
   }
 
   get level(): number {
@@ -136,6 +182,7 @@ export class Game {
     this.hud.setCoins(this.save.coins);
     this.hud.showStart(this.current);
     this.sfx.resume();
+    this.music.play('menu');
   }
 
   loadLevel(n: number): void {
@@ -147,18 +194,25 @@ export class Game {
     this.hud.setLevel(n);
     this.hud.hideResult();
     this.hud.hidePause();
+    this.hud.hideRevive();
     this.hud.showHint(false);
     this.hud.setBoss(null);
     this.hud.clearFx();
     this.resultDelay = -1;
     this.pendingResult = null;
+    this.revived = false;
+    this.reviveDelay = -1;
+    this.reviveTimer = -1;
+    this.bankedStatCoins = 0;
+    this.lastResult = null;
     this.mode = 'menu';
   }
 
   play(): void {
     if (this.mode === 'playing') return;
     // audio may have been suspended by a pause (e.g. pause -> restart)
-    this.sfx.unlock();
+    this.unlockAudio();
+    this.music.play('battle');
     this.hud.hideStart();
     this.hud.hideResult();
     this.hud.hidePause();
@@ -181,7 +235,7 @@ export class Game {
 
   resume(): void {
     if (this.mode !== 'paused') return;
-    this.sfx.unlock();
+    this.unlockAudio();
     this.hud.hidePause();
     this.mode = 'playing';
     this.input.enabled = true;
@@ -190,7 +244,7 @@ export class Game {
 
   private buy(id: UpgradeId): void {
     if (!buyUpgrade(this.save, id)) return;
-    this.sfx.unlock();
+    this.unlockAudio();
     this.sfx.coin();
     storeSave(this.save);
     this.hud.renderShop(this.save);
@@ -216,7 +270,7 @@ export class Game {
   update(dt: number): void {
     if (!(dt >= 0)) return; // NaN / negative frames would poison the camera smoothing
     const sim = this.sim;
-    if (this.mode === 'playing' || this.mode === 'result') {
+    if (this.mode === 'playing' || this.mode === 'result' || this.mode === 'revive') {
       this.input.worldPerPx = ((LANE_HALF * 2) / this.renderer.lanePixelWidth(sim)) * 1.2;
       const steps = Math.max(1, Math.ceil(dt * 60 - 0.01));
       const h = dt / steps;
@@ -242,6 +296,8 @@ export class Game {
       this.resultDelay -= dt;
       if (this.resultDelay < 0 && this.pendingResult !== null) this.showResult(this.pendingResult);
     }
+    if (this.mode === 'revive') this.updateRevive(dt);
+    this.updateMusic();
 
     this.renderer.frame(sim, this.mode === 'paused' ? 0 : dt, this.time);
     this.updateHud();
@@ -268,14 +324,97 @@ export class Game {
     }
   }
 
-  private finishLevel(won: boolean): void {
+  // ------------------------------------------------------------ continue (revive)
+
+  /** Coins the player can spend on a revive: saved coins plus this run's kill coins so far. */
+  private reviveFunds(): number {
+    return this.save.coins + Math.round((this.sim.stats.coins - this.bankedStatCoins) * 0.15);
+  }
+
+  private offerRevive(): void {
+    this.mode = 'revive';
+    this.input.enabled = false;
+    this.reviveDelay = 0.7;
+    this.reviveTimer = -1;
+    this.hud.showHint(false);
+  }
+
+  private updateRevive(dt: number): void {
+    if (this.reviveDelay >= 0) {
+      this.reviveDelay -= dt;
+      if (this.reviveDelay < 0) {
+        this.hud.showRevive({
+          soldiers: reviveSoldiers(this.sim.stats.maxSoldiers),
+          cost: reviveCost(this.sim.level.index),
+          have: this.reviveFunds(),
+        });
+        this.reviveTimer = REVIVE_TIME;
+        this.hud.setReviveTime(this.reviveTimer, REVIVE_TIME);
+      }
+      return;
+    }
+    if (this.reviveTimer < 0) return;
+    this.reviveTimer -= dt;
+    this.hud.setReviveTime(this.reviveTimer, REVIVE_TIME);
+    if (this.reviveTimer <= 0) this.declineRevive();
+  }
+
+  private acceptRevive(): void {
+    if (this.mode !== 'revive' || this.reviveTimer < 0) return;
+    const sim = this.sim;
+    const cost = reviveCost(sim.level.index);
+    if (this.reviveFunds() < cost) return;
+    // bank the kill coins earned so far, then pay
+    this.save.coins += Math.round((sim.stats.coins - this.bankedStatCoins) * 0.15);
+    this.bankedStatCoins = sim.stats.coins;
+    this.save.coins -= cost;
+    storeSave(this.save);
+    sim.revive(reviveSoldiers(sim.stats.maxSoldiers));
+    this.revived = true;
+    this.reviveTimer = -1;
+    this.hud.hideRevive();
+    this.hud.setCoins(this.save.coins);
+    this.mode = 'playing';
+    this.input.enabled = true;
+    this.input.reset(sim.cx);
+    this.unlockAudio();
+    this.sfx.revive();
+    this.hud.banner('부활!');
+    haptic(80);
+  }
+
+  private declineRevive(): void {
+    if (this.mode !== 'revive') return;
+    this.reviveTimer = -1;
+    this.reviveDelay = -1;
+    this.hud.hideRevive();
+    this.finishLevel(false, 0.25);
+  }
+
+  private updateMusic(): void {
+    const sim = this.sim;
+    if (this.mode === 'menu') {
+      this.music.play('menu');
+      return;
+    }
+    if (this.mode === 'result') {
+      this.music.play('menu');
+      this.music.intensity = 0;
+      return;
+    }
+    const boss = sim.brutes.some((b) => b.boss && b.state !== 'idle' && b.state !== 'dead');
+    this.music.play(boss ? 'boss' : 'battle');
+    this.music.intensity = this.mode === 'revive' ? 0.1 : sim.halted || boss ? 1 : 0.35;
+  }
+
+  private finishLevel(won: boolean, delay = won ? 1.3 : 1.0): void {
     const sim = this.sim;
     this.mode = 'result';
     this.input.enabled = false;
     this.pendingResult = won;
-    this.resultDelay = won ? 1.3 : 1.0;
+    this.resultDelay = delay;
     this.hud.showHint(false);
-    const reward = levelReward(sim.level.index, won, sim.stats.coins, sim.count);
+    const reward = levelReward(sim.level.index, won, sim.stats.coins - this.bankedStatCoins, sim.count);
     this.save.coins += reward.total;
     if (won) {
       this.current = sim.level.index + 1;
@@ -385,7 +524,11 @@ export class Game {
           this.sfx.lose();
           haptic(150);
           this.renderer.shake(0.6);
-          this.finishLevel(false);
+          if (!this.revived && this.mode === 'playing') this.offerRevive();
+          else this.finishLevel(false);
+          break;
+        case 'revive':
+          this.renderer.shake(0.5);
           break;
         default:
           break;
@@ -400,7 +543,9 @@ export class Game {
     const front = sim.cz + sim.shape.halfDepth * 0.2;
     const p = this.renderer.project(sim.cx, 1.9, front);
     this.hud.setCount(sim.count, p.x, p.y, p.visible);
-    if (this.mode === 'playing') this.hud.setCoins(this.save.coins + Math.round(sim.stats.coins * 0.15));
+    if (this.mode === 'playing') {
+      this.hud.setCoins(this.save.coins + Math.round((sim.stats.coins - this.bankedStatCoins) * 0.15));
+    }
     let boss: number | null = null;
     if (this.mode === 'playing' || this.mode === 'paused') {
       for (const b of sim.brutes) {

@@ -68,6 +68,9 @@ export const BOSS_REACH = 2.4;
 export const BOSS_SMASH_R = 2.8;
 export const BOSS_COINS = 150;
 
+/** Radius of the blast that clears the area around a revived squad. */
+export const REVIVE_CLEAR_R = 12;
+
 export const CAGE_HW = 1.0;
 export const CAGE_HD = 0.8;
 export const CAGE_X = LANE_HALF - 1.1;

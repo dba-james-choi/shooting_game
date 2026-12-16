@@ -19,6 +19,7 @@ import {
   BULLET_R,
   BULLET_RANGE,
   BULLET_SPEED,
+  REVIVE_CLEAR_R,
   CAGE_HD,
   CAGE_HW,
   CRATE_HD,
@@ -537,6 +538,40 @@ export class Sim {
     this.sDead[last] = 0;
   }
 
+  /**
+   * Continue after a defeat: n fresh soldiers form up where the squad fell, and a blast clears the
+   * swarm around them (no coins) and knocks brutes / the boss back so the squad isn't wiped at once.
+   */
+  revive(n: number): number {
+    if (this.state !== 'lost' || n <= 0) return 0;
+    this.state = 'running';
+    this.speed = 0;
+    this.bCount = 0;
+    const added = this.addSoldiers(n, this.cx, this.cz, true);
+    for (let i = 0; i < this.count; i++) this.sAge[i] = 0;
+    const r2 = REVIVE_CLEAR_R * REVIVE_CLEAR_R;
+    for (const g of this.groups) {
+      if (!g.active || g.alive === 0) continue;
+      for (let j = g.start; j < g.end; j++) {
+        if (this.estate[j] !== 1) continue;
+        const dx = this.ex[j] - this.cx;
+        const dz = this.ez[j] - this.cz;
+        if (dx * dx + dz * dz < r2) this.killEnemy(j, false, true);
+      }
+    }
+    for (const b of this.brutes) {
+      if (b.state === 'dead' || b.state === 'idle') continue;
+      if (Math.hypot(b.x - this.cx, b.z - this.cz) < REVIVE_CLEAR_R + b.r) {
+        b.z = Math.max(b.z, this.cz + REVIVE_CLEAR_R + b.r);
+        b.state = 'recover';
+        b.t = 1.5;
+      }
+    }
+    this.threat = false;
+    this.emit('revive', this.cx, this.cz, added, -1, '');
+    return added;
+  }
+
   removeSoldiers(n: number): void {
     for (let k = 0; k < n && this.count > 0; k++) this.killSoldier(this.count - 1);
   }
@@ -594,15 +629,16 @@ export class Sim {
     }
   }
 
-  private killEnemy(j: number, credit: boolean): void {
+  private killEnemy(j: number, credit: boolean, visual = credit): void {
     if (this.estate[j] === 2) return;
     this.estate[j] = 2;
     this.groups[this.egroup[j]].alive--;
     this.aliveEnemies--;
-    if (!credit) return;
-    this.stats.kills++;
-    this.stats.coins += ENEMY_KINDS[this.ekind[j]].coins;
-    if (this.deathCount < DEATH_CAP) {
+    if (credit) {
+      this.stats.kills++;
+      this.stats.coins += ENEMY_KINDS[this.ekind[j]].coins;
+    }
+    if (visual && this.deathCount < DEATH_CAP) {
       const o = this.deathCount++ * 3;
       this.deathBuf[o] = this.ex[j];
       this.deathBuf[o + 1] = this.ez[j];

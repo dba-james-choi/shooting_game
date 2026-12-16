@@ -164,6 +164,11 @@ export class GameRenderer {
           this.burst(e.x, 1.4, e.z, C_SPARK, 16, 8, 0.16, true);
           this.shake(0.45);
           break;
+        case 'revive':
+          this.ring(e.x, e.z, C_BLUE, 48, 16, 0.5, true);
+          this.ring(e.x, e.z, C_WHITE, 32, 10, 0.35, true);
+          this.burst(e.x, 1.0, e.z, C_BLUE, 40, 9, 0.25, true);
+          break;
         case 'cageBreak':
           this.burst(e.x, 1.0, e.z, C_STEEL, 24, 6, 0.18);
           this.burst(e.x, 1.4, e.z, C_GREEN, 20, 5, 0.2, true);

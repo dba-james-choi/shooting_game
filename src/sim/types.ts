@@ -119,6 +119,7 @@ export type SimEventType =
   | 'bossDie'
   | 'bossSpawn'
   | 'cageBreak'
+  | 'revive'
   | 'wave'
   | 'win'
   | 'lose';

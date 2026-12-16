@@ -5,12 +5,23 @@
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private bus: AudioNode | null = null;
   private noise: AudioBuffer | null = null;
   private muted = false;
   private readonly last = new Map<string, number>();
 
   get isMuted(): boolean {
     return this.muted;
+  }
+
+  /** The audio context once unlocked (shared with the music engine). */
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
+
+  /** Final mix bus (compressor) other audio can feed into. */
+  get output(): AudioNode | null {
+    return this.bus;
   }
 
   setMuted(m: boolean): void {
@@ -32,6 +43,7 @@ export class Sfx {
         this.master = this.ctx.createGain();
         this.master.gain.value = this.muted ? 0 : 0.55;
         this.master.connect(comp).connect(this.ctx.destination);
+        this.bus = comp;
         const len = Math.floor(this.ctx.sampleRate * 0.6);
         this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const d = this.noise.getChannelData(0);
@@ -169,6 +181,11 @@ export class Sfx {
 
   lose(): void {
     [392, 349, 311, 262].forEach((f, i) => this.tone(f, 0.3, 'sawtooth', 0.06, 0, i * 0.16));
+  }
+
+  revive(): void {
+    this.burst(0.6, 0.12, 'bandpass', 400, 0.8, 3000);
+    [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.09, 0, i * 0.05));
   }
 
   click(): void {

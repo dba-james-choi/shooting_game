@@ -42,6 +42,9 @@ export class Hud {
   onResume: () => void = () => {};
   onRestart: () => void = () => {};
   onToggleSound: () => void = () => {};
+  onToggleMusic: () => void = () => {};
+  onRevive: () => void = () => {};
+  onSkipRevive: () => void = () => {};
 
   /** True while a menu / result / pause overlay covers the game. */
   overlayOpen = true;
@@ -54,6 +57,7 @@ export class Hud {
   private readonly start: HTMLElement;
   private readonly result: HTMLElement;
   private readonly pause: HTMLElement;
+  private readonly revive: HTMLElement;
   private readonly hint: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly coinsEl: HTMLElement;
@@ -78,7 +82,10 @@ export class Hud {
       <div class="banner hidden" data-banner></div>
       <div class="hint hidden"><div class="hand">👆</div><span>좌우로 드래그해서 이동</span></div>
       <div class="overlay start">
-        <button class="icon-btn sound interactive" data-sound aria-label="소리">🔊</button>
+        <div class="corner-btns">
+          <button class="icon-btn music interactive" data-music aria-label="배경음악">🎵</button>
+          <button class="icon-btn sound interactive" data-sound aria-label="효과음">🔊</button>
+        </div>
         <div class="logo"><span class="l1">BRIDGE</span><span class="l2">BLITZ</span></div>
         <p class="tagline">분대를 키우고, 몰려오는 무리를 막아라!</p>
         <div class="start-meta">
@@ -101,7 +108,18 @@ export class Hud {
         <button class="btn interactive" data-resume>계속하기</button>
         <button class="btn secondary interactive" data-restart>처음부터</button>
         <button class="link-btn interactive" data-pause-menu>메뉴로</button>
-        <button class="icon-btn sound interactive" data-sound aria-label="소리">🔊</button>
+        <div class="row-btns">
+          <button class="icon-btn music interactive" data-music aria-label="배경음악">🎵</button>
+          <button class="icon-btn sound interactive" data-sound aria-label="효과음">🔊</button>
+        </div>
+      </div>
+      <div class="overlay revive hidden">
+        <div class="result-title">전멸!</div>
+        <div class="revive-ring" data-revive-ring><span data-revive-sec>8</span></div>
+        <p class="revive-msg">병사 <b data-revive-n>0</b>명으로 이 자리에서 다시 싸울까요?</p>
+        <button class="btn interactive" data-revive-btn>이어하기 <i class="coin"></i><b data-revive-cost>0</b></button>
+        <div class="revive-have">보유 코인 <i class="coin"></i><b data-revive-have>0</b> · 레벨당 1번</div>
+        <button class="link-btn interactive" data-revive-skip>포기하기</button>
       </div>`;
     this.levelEl = el(root, '[data-level]');
     this.fill = el(root, '.progress .fill');
@@ -110,6 +128,7 @@ export class Hud {
     this.start = el(root, '.overlay.start');
     this.result = el(root, '.overlay.result');
     this.pause = el(root, '.overlay.pause');
+    this.revive = el(root, '.overlay.revive');
     this.hint = el(root, '.hint');
     this.bannerEl = el(root, '[data-banner]');
     this.coinsEl = el(root, '[data-coins]');
@@ -129,6 +148,11 @@ export class Hud {
     el(root, '[data-pause-menu]').addEventListener('click', () => this.onMenu());
     this.pauseBtn.addEventListener('click', () => this.onPause());
     root.querySelectorAll('[data-sound]').forEach((b) => b.addEventListener('click', () => this.onToggleSound()));
+    root.querySelectorAll('[data-music]').forEach((b) => b.addEventListener('click', () => this.onToggleMusic()));
+    el(root, '[data-revive-btn]').addEventListener('click', () => {
+      if (!this.revive.querySelector('[data-revive-btn]')!.classList.contains('disabled')) this.onRevive();
+    });
+    el(root, '[data-revive-skip]').addEventListener('click', () => this.onSkipRevive());
     el(root, '[data-shop]').addEventListener('click', (e) => {
       const card = (e.target as HTMLElement).closest<HTMLElement>('[data-upg]');
       if (card && !card.classList.contains('disabled')) this.onBuy(card.dataset.upg as UpgradeId);
@@ -136,7 +160,7 @@ export class Hud {
   }
 
   private syncOverlay(): void {
-    this.overlayOpen = [this.start, this.result, this.pause].some((o) => !o.classList.contains('hidden'));
+    this.overlayOpen = [this.start, this.result, this.pause, this.revive].some((o) => !o.classList.contains('hidden'));
     this.pauseBtn.classList.toggle('hidden', this.overlayOpen);
     // the start menu shows level and coins itself
     this.root.classList.toggle('menu-open', !this.start.classList.contains('hidden'));
@@ -161,6 +185,10 @@ export class Hud {
   setBoss(f: number | null): void {
     this.bossEl.classList.toggle('hidden', f === null);
     if (f !== null) this.bossFill.style.width = `${Math.max(0, Math.min(1, f)) * 100}%`;
+  }
+
+  setMusicMuted(m: boolean): void {
+    this.root.querySelectorAll('[data-music]').forEach((b) => b.classList.toggle('off', m));
   }
 
   setMuted(m: boolean): void {
@@ -264,6 +292,7 @@ export class Hud {
   /** Activates the visible overlay's primary button (keyboard shortcut). */
   confirm(): boolean {
     for (const [o, sel] of [
+      [this.revive, '[data-revive-btn]'],
       [this.pause, '[data-resume]'],
       [this.result, '[data-result-btn]'],
       [this.start, '[data-play]'],
@@ -296,6 +325,32 @@ export class Hud {
     el(this.result, '[data-result-btn]').textContent = info.won ? '다음 레벨 ▶' : '다시 도전';
     this.result.classList.remove('hidden');
     this.showHint(false);
+    this.syncOverlay();
+  }
+
+  showRevive(info: { soldiers: number; cost: number; have: number }): void {
+    el(this.revive, '[data-revive-n]').textContent = String(info.soldiers);
+    el(this.revive, '[data-revive-cost]').textContent = fmt(info.cost);
+    el(this.revive, '[data-revive-have]').textContent = fmt(info.have);
+    const btn = el(this.revive, '[data-revive-btn]');
+    const can = info.have >= info.cost;
+    btn.classList.toggle('disabled', !can);
+    btn.setAttribute('aria-disabled', String(!can));
+    this.revive.classList.toggle('poor', !can);
+    this.revive.classList.remove('hidden');
+    this.showHint(false);
+    this.syncOverlay();
+  }
+
+  /** Updates the countdown ring (seconds left out of total). */
+  setReviveTime(left: number, total: number): void {
+    el(this.revive, '[data-revive-sec]').textContent = String(Math.max(0, Math.ceil(left)));
+    const ring = el(this.revive, '[data-revive-ring]');
+    ring.style.setProperty('--p', `${Math.max(0, Math.min(1, left / total)) * 100}%`);
+  }
+
+  hideRevive(): void {
+    this.revive.classList.add('hidden');
     this.syncOverlay();
   }
 

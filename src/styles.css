@@ -527,21 +527,95 @@ body {
   transform: scale(0.92);
 }
 
-.icon-btn.sound {
-  position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
-  right: 12px;
+.icon-btn.sound,
+.icon-btn.music {
+  position: relative;
   font-size: 18px;
   letter-spacing: 0;
 }
 
-.icon-btn.sound.off {
-  opacity: 0.7;
+.icon-btn.off {
+  opacity: 0.55;
 }
 
-.overlay.pause .icon-btn.sound {
-  position: static;
+.icon-btn.music.off::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 50%;
+  height: 3px;
+  border-radius: 2px;
+  background: #ff5a6a;
+  transform: rotate(-35deg);
+}
+
+.corner-btns {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  right: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.row-btns {
+  display: flex;
+  gap: 10px;
   margin-top: 6px;
+}
+
+/* ----------------------------------------------------------------- revive */
+.revive-ring {
+  --p: 100%;
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: conic-gradient(var(--gold) var(--p), rgba(255, 255, 255, 0.15) 0);
+  box-shadow: 0 0 24px rgba(255, 210, 63, 0.35);
+}
+
+.revive-ring::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: rgba(16, 22, 58, 0.92);
+}
+
+.revive-ring span {
+  position: relative;
+  font-family: var(--display);
+  font-size: 36px;
+}
+
+.revive-msg {
+  margin: 0;
+  max-width: 360px;
+  font-weight: 800;
+  font-size: 17px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.revive-have {
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.overlay.revive.poor .revive-have {
+  color: #ff8a95;
+}
+
+.btn.disabled {
+  filter: grayscale(0.85) brightness(0.8);
+  cursor: default;
+}
+
+.btn.disabled:active {
+  transform: none;
 }
 
 /* --------------------------------------------------------------- boss bar */
@@ -751,8 +825,16 @@ body {
     justify-content: flex-start;
   }
   .overlay.result,
-  .overlay.pause {
+  .overlay.pause,
+  .overlay.revive {
     padding-top: calc(env(safe-area-inset-top, 0px) + 56px);
+  }
+  .revive-ring {
+    width: 64px;
+    height: 64px;
+  }
+  .revive-ring span {
+    font-size: 26px;
   }
   .logo {
     flex-direction: row;

@@ -51,12 +51,21 @@ export interface SaveData {
   coins: number;
   upgrades: Record<UpgradeId, number>;
   muted: boolean;
+  musicMuted: boolean;
 }
 
 const SAVE_KEY = 'bridge-blitz-save-v1';
 
 export function defaultSave(): SaveData {
-  return { v: 1, level: 1, best: 1, coins: 0, upgrades: { squad: 0, rate: 0, power: 0 }, muted: false };
+  return {
+    v: 1,
+    level: 1,
+    best: 1,
+    coins: 0,
+    upgrades: { squad: 0, rate: 0, power: 0 },
+    muted: false,
+    musicMuted: false,
+  };
 }
 
 const int = (v: unknown, min: number, max: number, fallback: number): number => {
@@ -74,6 +83,7 @@ export function sanitizeSave(raw: unknown): SaveData {
   d.coins = int(r.coins, 0, 1e12, 0);
   for (const u of UPGRADES) d.upgrades[u.id] = int(r.upgrades?.[u.id], 0, u.max, 0);
   d.muted = r.muted === true;
+  d.musicMuted = r.musicMuted === true;
   return d;
 }
 
@@ -115,6 +125,12 @@ export function buyUpgrade(save: SaveData, id: UpgradeId): boolean {
   save.upgrades[id] = lvl + 1;
   return true;
 }
+
+/** Coins needed to continue after a defeat (once per level). */
+export const reviveCost = (level: number): number => 20 + 10 * Math.max(1, level);
+
+/** Soldiers a revived squad gets: half of the biggest squad of the run, at least 5. */
+export const reviveSoldiers = (maxSoldiers: number): number => Math.max(5, Math.round(maxSoldiers * 0.5));
 
 export interface Reward {
   kills: number;

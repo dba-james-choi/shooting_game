@@ -164,3 +164,32 @@ describe('sim: regressions', () => {
     expect(sim.count).toBe(0);
   });
 });
+
+describe('sim: revive', () => {
+  it('a defeated squad can continue: soldiers come back and the area is cleared', () => {
+    const sim = makeSim(emptyLevel(300, { packs: [packDef({ count: 120, z: 8, w: 6, l: 12, hp: 1000 })] }), {
+      startSoldiers: 5,
+    });
+    run(sim, 0, 20, (s) => s.state === 'lost');
+    expect(sim.state).toBe('lost');
+    const before = sim.aliveEnemies;
+    const added = sim.revive(20);
+    expect(added).toBe(20);
+    expect(sim.state).toBe('running');
+    expect(sim.count).toBe(20);
+    expect(sim.aliveEnemies).toBeLessThan(before);
+    for (const g of sim.groups) {
+      for (let j = g.start; j < g.end; j++) {
+        if (sim.estate[j] !== 1) continue;
+        expect(Math.hypot(sim.ex[j] - sim.cx, sim.ez[j] - sim.cz)).toBeGreaterThanOrEqual(12);
+      }
+    }
+    expect(sim.events.some((e) => e.type === 'revive')).toBe(true);
+  });
+
+  it('revive does nothing unless the squad was defeated', () => {
+    const sim = makeSim(emptyLevel(100));
+    expect(sim.revive(10)).toBe(0);
+    expect(sim.count).toBe(5);
+  });
+});
