@@ -224,6 +224,11 @@ export class Hud {
     }).join('');
   }
 
+  /** Restores keyboard focus to a shop card after the shop was re-rendered. */
+  focusCard(id: UpgradeId): void {
+    this.start.querySelector<HTMLElement>(`[data-upg="${id}"]`)?.focus({ preventScroll: true });
+  }
+
   flashCard(id: UpgradeId): void {
     const card = this.start.querySelector<HTMLElement>(`[data-upg="${id}"]`);
     if (!card) return;

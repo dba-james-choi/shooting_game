@@ -198,6 +198,7 @@ export class Game {
     this.hud.setCoins(this.save.coins);
     // rebuild the preview so the new start squad is visible right away
     this.loadLevel(this.current);
+    this.hud.focusCard(id);
   }
 
   private readonly tick = (now: number): void => {
@@ -213,6 +214,7 @@ export class Game {
 
   /** Advances the game by dt seconds (also used by automated tests). */
   update(dt: number): void {
+    if (!(dt >= 0)) return; // NaN / negative frames would poison the camera smoothing
     const sim = this.sim;
     if (this.mode === 'playing' || this.mode === 'result') {
       this.input.worldPerPx = ((LANE_HALF * 2) / this.renderer.lanePixelWidth(sim)) * 1.2;

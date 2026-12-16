@@ -92,7 +92,7 @@ export class BruteView {
     else bob = Math.sin(time * 2) * 0.04;
     this.body.rotation.x = lean;
     this.body.position.y = bob;
-    const f = b.hitT > 0 ? Math.min(0.28, b.hitT * 3) : 0;
+    const f = b.hitT > 0 ? Math.min(b.boss ? 0.1 : 0.28, b.hitT * 3) : 0;
     this.mat.emissive.setRGB(f, f, f);
     if (!b.boss) this.bar.set(b.hp / b.maxHp);
   }

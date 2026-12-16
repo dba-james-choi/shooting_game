@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # never cut a Pages deployment off half-way
+  cancel-in-progress: false
 
 jobs:
   build:

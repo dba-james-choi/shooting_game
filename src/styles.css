@@ -775,7 +775,44 @@ body {
     padding: 10px 50px 12px;
   }
   .result-title {
-    font-size: 36px;
+    font-size: 30px;
+  }
+  .overlay.result {
+    gap: 6px;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 50px);
+  }
+  .result-stats {
+    margin-bottom: 0;
+  }
+  .result-stats > div {
+    min-width: 80px;
+    padding: 4px 10px;
+  }
+  .result-stats span {
+    font-size: 11px;
+  }
+  .result-stats b {
+    font-size: 20px;
+  }
+  .reward {
+    padding: 5px 12px;
+  }
+  .reward .rows > div {
+    font-size: 12px;
+    padding: 0;
+  }
+  .reward .total {
+    margin-top: 2px;
+    font-size: 22px;
+  }
+  .overlay.result .btn,
+  .overlay.pause .btn {
+    font-size: 20px;
+    padding: 8px 32px 10px;
+  }
+  .link-btn {
+    padding: 2px 8px;
+    font-size: 14px;
   }
 }
 
