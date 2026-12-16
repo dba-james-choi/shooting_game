@@ -43,6 +43,8 @@ interface Ctx {
   fire: number;
   /** Expected starting squad. */
   base: number;
+  /** Expected upgrade level per stat. */
+  u: number;
 }
 
 /** Balancing knobs (exposed so tests can scan them). */
@@ -68,7 +70,7 @@ export const DEFAULT_TUNING: Tuning = {
   hordeGrow: 1,
   packPressure: 0.32,
   hordePressure: 0.5,
-  pressureGrow: 0.02,
+  pressureGrow: 0.028,
 };
 
 const packRatio = (ctx: Ctx) => ctx.tune.packBase + ctx.tune.packGrow * ctx.D.d;
@@ -78,6 +80,12 @@ const hordeRatio = (ctx: Ctx) => ctx.tune.hordeBase + ctx.tune.hordeGrow * ctx.D
 const ENGAGE = 24;
 /** Crates per side along the final horde. */
 const HORDE_COLUMN = 14;
+/**
+ * Enemy-count caps. Past them, groups get tougher instead of longer, and the final horde always
+ * keeps its share of the enemy budget (otherwise late levels vary wildly with what is left).
+ */
+const MAX_PACK = 650;
+const MAX_HORDE = 2200;
 
 /** Procedurally builds level `index` (1-based). Same index -> same level. */
 /** Difficulty stops growing past this level (later levels still get unique layouts). */
@@ -102,11 +110,12 @@ export function generateLevel(index: number, tuning: Partial<Tuning> = {}): Leve
   const u = expectedUpgrades(Math.min(index, MAX_DIFFICULTY_LEVEL));
   const base = startSoldiers(u);
   const fire = BASE_FIRE_RATE * rateMul(u) * damageMul(u);
-  const ctx: Ctx = { rng, D, budget: MAX_ENEMIES - 200, squad: base, gates: 0, tune, fire, base };
+  const ctx: Ctx = { rng, D, budget: MAX_ENEMIES - 200, squad: base, gates: 0, tune, fire, base, u };
 
-  // boss levels keep part of the enemy budget for the boss's runtime minion waves
+  // boss levels keep part of the enemy budget for the boss's runtime minion waves, and every level
+  // keeps the final horde's share
   const reserve = lvl.boss ? 1200 : 0;
-  ctx.budget -= reserve;
+  ctx.budget -= reserve + MAX_HORDE;
   lvl.sections = [];
   let z = 14;
   lvl.sections.push({ z, kind: 'opening', expected: ctx.squad });
@@ -134,6 +143,7 @@ export function generateLevel(index: number, tuning: Partial<Tuning> = {}): Leve
         break;
     }
   }
+  ctx.budget += MAX_HORDE;
   lvl.sections.push({ z, kind: 'horde', expected: Math.round(ctx.squad) });
   z = horde(lvl, z, ctx);
   if (lvl.boss) {
@@ -165,7 +175,7 @@ function planBeats(index: number, rng: Rng): Beat[] {
  * Crates are priced by "payback time": the seconds of fire a new soldier needs to repay the
  * damage spent on its crate (2.5 shots/s baseline). Deeper crates in a column cost more.
  */
-function crateHp(ctx: Ctx, value: number, i: number, payback = 2 + 0.3 * ctx.D.d): number {
+function crateHp(ctx: Ctx, value: number, i: number, payback = Math.min(4.5, 2 + 0.2 * ctx.D.d)): number {
   return Math.max(2, Math.round(value * ctx.fire * payback * (1 + 0.08 * i)));
 }
 
@@ -185,11 +195,11 @@ function take(ctx: Ctx, n: number): number {
  * Enemy HP such that a group arriving at `lineDensity` enemies per meter out-paces the expected
  * squad's kill rate by `pressure`.
  */
-function enemyHp(ctx: Ctx, lineDensity: number, pressure: number): number {
+function enemyHp(ctx: Ctx, lineDensity: number, pressure: number, squad = ctx.squad): number {
   const D = ctx.D;
   const arrival = lineDensity * D.speed * 1.4; // enemies/s reaching a halted squad (charging)
   const avgMul = 1 + D.armored * (ENEMY_KINDS[1].hp - 1) + D.runners * (ENEMY_KINDS[2].hp - 1);
-  const dps = (ctx.squad * ctx.fire) / avgMul; // damage/s the expected squad deals (per base-hp unit)
+  const dps = (squad * ctx.fire) / avgMul; // damage/s the expected squad deals (per base-hp unit)
   // kill rate = dps / hp; pressure = arrival / kill rate  =>  hp = pressure * dps / arrival
   const hp = (pressure * dps) / arrival;
   return Math.max(D.hp, Math.round(hp * 10) / 10);
@@ -210,7 +220,7 @@ function pack(
   const w = clamp(Math.sqrt(count / density) * 1.25, 2.2, maxW);
   const l = Math.max(1.5, count / (w * density));
   const lim = LANE_HALF - 0.4 - w / 2;
-  const hp = enemyHp(ctx, w * density, pressure);
+  const hp = enemyHp(ctx, w * density, pressure, ctx.squad * lateFactor(D));
   return {
     x: clamp(x, -lim, lim),
     z,
@@ -228,8 +238,15 @@ function pack(
 
 // Pressure is relative to the squad's *nominal* dps; real fire is ~65% efficient (misses, overkill,
 // back rows), so values well below 1 already make swarms reach the squad.
-const packP = (ctx: Ctx) => Math.min(0.6, ctx.tune.packPressure + ctx.tune.pressureGrow * 0.75 * ctx.D.d);
-const hordeP = (ctx: Ctx) => Math.min(0.85, ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d);
+/**
+ * Late-game correction measured with the progression bots: from about level 13 players reach the
+ * final fights with fewer soldiers than the expected-squad model predicts (bigger, pricier crates and
+ * gates get collected less completely), so the final horde and the boss are sized for a smaller squad.
+ */
+const lateFactor = (D: Difficulty) => (D.d < 12 ? 1 : Math.max(0.55, 1 - 0.03 * (D.d - 12)));
+
+const packP = (ctx: Ctx) => Math.min(0.52, ctx.tune.packPressure + ctx.tune.pressureGrow * 0.75 * ctx.D.d);
+const hordeP = (ctx: Ctx) => Math.min(0.74, ctx.tune.hordePressure + ctx.tune.pressureGrow * ctx.D.d);
 
 /** A column of +N crates (sometimes on both sides) with an optional power-up and an optional pack. */
 function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback?: number): number {
@@ -261,7 +278,7 @@ function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback
   }
   let sectionEnd = end + 14;
   if (withPack && D.d >= 1) {
-    const count = take(ctx, ctx.squad * packRatio(ctx) * 0.35);
+    const count = take(ctx, Math.min(MAX_PACK * 0.6, ctx.squad * packRatio(ctx) * 0.35));
     if (count > 0) {
       const p = pack(ctx, both ? 0 : -side * 1.8, z + ENGAGE, z + 2, count, packP(ctx) * 0.8, 4.5);
       lvl.packs.push(p);
@@ -290,7 +307,8 @@ function gates(lvl: LevelDef, z: number, ctx: Ctx): number {
     : [
         () => [add(-r(0.4)), add(r(0.3))],
         () => [add(r(0.2)), add(r(0.3))],
-        () => [add(-r(0.6)), add(-r(0.25))],
+        // both negative: pick (and shoot up) the lesser evil; mild enough not to gut the squad
+        () => [add(-r(0.4)), add(-r(0.12))],
       ];
   let [a, b] = rng.pick(templates)();
   if (rng.chance(0.5)) [a, b] = [b, a];
@@ -318,7 +336,7 @@ function sideCrates(lvl: LevelDef, ctx: Ctx, side: number, z: number, n: number)
 
 function packBeat(lvl: LevelDef, z: number, ctx: Ctx, barrels: boolean): number {
   const { rng, D } = ctx;
-  const count = take(ctx, ctx.squad * packRatio(ctx) * (barrels ? 1.6 : 1));
+  const count = take(ctx, Math.min(MAX_PACK * (barrels ? 1.3 : 1), ctx.squad * packRatio(ctx) * (barrels ? 1.6 : 1)));
   if (count === 0) return z;
   const p = pack(ctx, rng.range(-2.5, 2.5), z + ENGAGE, z, count, packP(ctx));
   lvl.packs.push(p);
@@ -339,7 +357,7 @@ function cageBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const side = rng.sign();
   const value = Math.max(4, Math.round(ctx.squad * 0.4));
   lvl.cages.push({ x: side * CAGE_X, z: z + 14, value, hp: Math.round((value * (1 + 0.2 * D.d) + 2.5) * ctx.fire) });
-  const count = take(ctx, ctx.squad * packRatio(ctx) * 0.7);
+  const count = take(ctx, Math.min(MAX_PACK * 0.7, ctx.squad * packRatio(ctx) * 0.7));
   let end = z + 30;
   if (count > 0) {
     const p = pack(ctx, -side * 2.2, z + ENGAGE, z, count, packP(ctx), 5.5);
@@ -357,7 +375,7 @@ function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   for (let i = 0; i < nb; i++) {
     lvl.brutes.push({ x: nb === 1 ? rng.range(-2, 2) : i === 0 ? -2.4 : 2.4, z: z + ENGAGE - 2 + i * 3, hp, trigger: z });
   }
-  const count = take(ctx, ctx.squad * packRatio(ctx) * 0.5);
+  const count = take(ctx, Math.min(MAX_PACK * 0.5, ctx.squad * packRatio(ctx) * 0.5));
   let sectionEnd = z + ENGAGE + 16;
   if (count > 0) {
     const p = pack(ctx, 0, z + ENGAGE + 2, z, count, packP(ctx) * 0.8);
@@ -372,16 +390,21 @@ function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
 /** Boss arena: a giant that spawns minion waves; a crate column on each side to keep growing. */
 function bossBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const { D } = ctx;
-  const dps = ctx.squad * ctx.fire;
-  const fight = 12 + 0.4 * D.d; // seconds of the expected squad's full fire
-  const minions = Math.max(12, Math.round(ctx.squad * 0.3));
-  const minionHp = Math.max(1, Math.round(enemyHp(ctx, 8, 0.45 + 0.015 * D.d) * 10) / 10);
+  // Bosses are sized for a player whose upgrades lag the expectation a little: players spend unevenly
+  // across stats, and a boss that only a perfectly upgraded squad can beat becomes a wall.
+  const lag = Math.max(0, ctx.u - 2);
+  const dps = ctx.squad * lateFactor(D) * BASE_FIRE_RATE * rateMul(lag) * damageMul(lag);
+  // seconds of that squad's nominal fire; minions soak bullets and the boss walks in after ~25 s,
+  // so this must stay well below that
+  const fight = 9 + 0.15 * D.d;
+  const minions = Math.max(12, Math.round(ctx.squad * 0.25));
+  const minionHp = Math.max(1, Math.round(enemyHp(ctx, 8, 0.42 + 0.012 * D.d) * 10) / 10);
   lvl.brutes.push({
     x: 0,
     z: z + ENGAGE + 6,
     hp: Math.round(dps * fight),
     trigger: z,
-    boss: { minions, minionHp, every: Math.max(4, 6 - 0.1 * D.d), speed: D.speed },
+    boss: { minions, minionHp, every: Math.max(5, 6.5 - 0.07 * D.d), speed: D.speed },
   });
   for (const s of [-1, 1]) sideCrates(lvl, ctx, s, z + 2, 6);
   return z + ENGAGE + 22;
@@ -398,7 +421,7 @@ function horde(lvl: LevelDef, z: number, ctx: Ctx): number {
   setSquad(ctx, ctx.squad + cageValue * 0.3 + colValues.reduce((a, b) => a + b, 0) * 0.15);
   lvl.expectedSquad = Math.round(ctx.squad);
   lvl.hordeZ = z;
-  const total = take(ctx, ctx.squad * hordeRatio(ctx));
+  const total = take(ctx, Math.min(MAX_HORDE, ctx.squad * hordeRatio(ctx)));
   const waves = clamp(1 + Math.floor(total / 900), 1, 4);
   const innerW = 2 * (CRATE_X - CRATE_HW) - 0.4;
   let wz = z + ENGAGE + 2;
@@ -406,7 +429,7 @@ function horde(lvl: LevelDef, z: number, ctx: Ctx): number {
     const count = Math.round(total / waves);
     const density = clamp(2.2 + count / 2000, 2.2, 2.9);
     const l = count / (innerW * density);
-    const hp = enemyHp(ctx, innerW * density, hordeP(ctx));
+    const hp = enemyHp(ctx, innerW * density, hordeP(ctx), ctx.squad * lateFactor(D));
     lvl.packs.push({
       x: 0,
       z: wz,
