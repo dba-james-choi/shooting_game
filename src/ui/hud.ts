@@ -24,7 +24,12 @@ function el<T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string):
   return e as T;
 }
 
-const fmt = (n: number): string => (n >= 100000 ? `${(n / 1000).toFixed(0)}k` : n.toLocaleString('en-US'));
+const fmt = (n: number): string => {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e5) return `${Math.floor(n / 1e3)}k`;
+  return Math.floor(n).toLocaleString('en-US');
+};
 
 /** DOM overlay: top bar, squad counter, floating texts, menus and shop. */
 export class Hud {

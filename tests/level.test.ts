@@ -24,3 +24,19 @@ describe('level generator', () => {
     }
   });
 });
+
+describe('level generator limits', () => {
+  it('produces sane levels for absurd level numbers', () => {
+    for (const n of [0, -3, 61, 500, 10_000, Number.NaN]) {
+      const lvl = generateLevel(n);
+      expect(Number.isFinite(lvl.length)).toBe(true);
+      expect(lvl.length).toBeLessThan(2000);
+      const total = lvl.packs.reduce((a, p) => a + p.count, 0);
+      expect(total).toBeLessThanOrEqual(6000);
+      for (const p of lvl.packs) {
+        expect(Number.isFinite(p.hp)).toBe(true);
+        expect(Number.isFinite(p.l)).toBe(true);
+      }
+    }
+  });
+});

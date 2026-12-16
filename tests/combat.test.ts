@@ -130,3 +130,37 @@ describe('sim: boss', () => {
     expect(sim.aliveEnemies).toBe(0);
   });
 });
+
+describe('sim: regressions', () => {
+  it('boss waves still spawn when enemy slots are nearly exhausted (dead slots are reused)', () => {
+    const big = packDef({ z: 150, w: 8, l: 200, count: 5990, trigger: 1e9 });
+    const sim = makeSim(
+      emptyLevel(400, {
+        packs: [big],
+        brutes: [{ x: 0, z: 60, hp: 1e6, trigger: 0, boss: { minions: 40, minionHp: 1, every: 1, speed: 3 } }],
+      }),
+    );
+    // simulate a long fight that already killed most of the swarm
+    const g = sim.groups[0];
+    for (let j = g.start; j < g.end - 100; j++) sim.estate[j] = 2;
+    sim.aliveEnemies -= g.end - 100 - g.start;
+    g.alive = 100;
+    run(sim, 0, 2.5, (s) => s.events.some((e) => e.type === 'bossSpawn'));
+    const spawn = sim.events.find((e) => e.type === 'bossSpawn');
+    expect(spawn?.value).toBe(40);
+    expect(sim.groups[0].alive).toBe(100);
+    expect(sim.aliveEnemies).toBe(140);
+  });
+
+  it('bullets still in flight after a defeat do not grant rewards', () => {
+    const sim = makeSim(emptyLevel(200, { crates: [{ x: 0, z: 10, kind: 'soldier', value: 5, hp: 1 }] }), {
+      startSoldiers: 10,
+    });
+    run(sim, 0, 0.6);
+    expect(sim.bCount).toBeGreaterThan(0);
+    sim.removeSoldiers(sim.count);
+    run(sim, 0, 2);
+    expect(sim.state).toBe('lost');
+    expect(sim.count).toBe(0);
+  });
+});

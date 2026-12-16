@@ -739,6 +739,10 @@ body {
     padding: 10px;
     justify-content: flex-start;
   }
+  .overlay.result,
+  .overlay.pause {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 56px);
+  }
   .logo {
     flex-direction: row;
     gap: 10px;

@@ -385,7 +385,7 @@ export class Sim {
       formationShape(this.count, this.shape);
       this.updateSoldiers(dt, 0);
       this.buildGrid();
-      this.updateBullets(dt);
+      this.updateBullets(dt, false);
       this.updateEnemies(dt);
       return;
     }
@@ -875,8 +875,39 @@ export class Sim {
     }
   }
 
+  /**
+   * Drops dead enemies from the arrays, keeping groups contiguous. Only needed when runtime spawns
+   * run out of capacity (very large levels), so the O(n) cost is rare.
+   */
+  private compactEnemies(): void {
+    let w = 0;
+    for (const g of this.groups) {
+      const start = w;
+      for (let j = g.start; j < g.end; j++) {
+        if (this.estate[j] === 2) continue;
+        if (w !== j) {
+          this.ex[w] = this.ex[j];
+          this.ez[w] = this.ez[j];
+          this.evx[w] = this.evx[j];
+          this.evz[w] = this.evz[j];
+          this.ehp[w] = this.ehp[j];
+          this.espeed[w] = this.espeed[j];
+          this.eflash[w] = this.eflash[j];
+          this.ekind[w] = this.ekind[j];
+          this.estate[w] = this.estate[j];
+          this.egroup[w] = this.egroup[j];
+        }
+        w++;
+      }
+      g.start = start;
+      g.end = w;
+    }
+    this.eCount = w;
+  }
+
   /** Boss ability: a pack of minions pours out in front of it (runtime group). */
   private spawnMinions(b: Brute, def: BossDef): void {
+    if (this.eCount + def.minions > MAX_ENEMIES) this.compactEnemies();
     const n = Math.min(def.minions, MAX_ENEMIES - this.eCount);
     if (n <= 0 || this.groups.length >= 65535) return;
     const gi = this.groups.length;
@@ -968,8 +999,13 @@ export class Sim {
     for (const c of this.cages) if (c.alive && c.z > zMin && c.z < zMax) this.nearCages.push(c);
   }
 
-  private updateBullets(dt: number): void {
+  private updateBullets(dt: number, interact = true): void {
     this.collectNearProps();
+    if (!interact) {
+      this.nearCrates.length = 0;
+      this.nearGates.length = 0;
+      this.nearCages.length = 0;
+    }
     let n = this.bCount;
     let i = 0;
     const candT = this.candT;
@@ -1019,7 +1055,7 @@ export class Sim {
           }
         }
       }
-      for (let k = 0; k < this.barrels.length; k++) {
+      for (let k = 0; interact && k < this.barrels.length; k++) {
         const b = this.barrels[k];
         if (!b.alive || Math.abs(b.z - z0) > 3) continue;
         const t = segCircle(x0, z0, dx, dz, b.x, b.z, BARREL_R + BULLET_R);
@@ -1029,7 +1065,7 @@ export class Sim {
           hitRef = b;
         }
       }
-      for (let k = 0; k < this.brutes.length; k++) {
+      for (let k = 0; interact && k < this.brutes.length; k++) {
         const b = this.brutes[k];
         if (b.state === 'dead' || Math.abs(b.z - z0) > b.r + 3) continue;
         const t = segCircle(x0, z0, dx, dz, b.x, b.z, b.r + BULLET_R);

@@ -115,6 +115,7 @@ export class GameRenderer {
   }
 
   setQuality(q: number): void {
+    if (!Number.isFinite(q)) return;
     this.quality = Math.max(0, Math.min(2, Math.round(q)));
     const size = this.quality === 2 ? 2048 : 1024;
     const shadow = this.env.sun.shadow;

@@ -103,6 +103,8 @@ export class Game {
         return;
       }
       if (e.code !== 'Space' && e.code !== 'Enter') return;
+      // a focused button handles Enter/Space itself (e.g. a shop card)
+      if ((e.target as HTMLElement | null)?.closest?.('button')) return;
       if (this.mode === 'playing' || (this.mode === 'result' && this.pendingResult !== null)) return;
       this.sfx.unlock();
       if (this.hud.confirm()) e.preventDefault();
@@ -149,6 +151,8 @@ export class Game {
 
   play(): void {
     if (this.mode === 'playing') return;
+    // audio may have been suspended by a pause (e.g. pause -> restart)
+    this.sfx.unlock();
     this.hud.hideStart();
     this.hud.hideResult();
     this.hud.hidePause();
@@ -380,8 +384,10 @@ export class Game {
     this.hud.setCount(sim.count, p.x, p.y, p.visible);
     if (this.mode === 'playing') this.hud.setCoins(this.save.coins + Math.round(sim.stats.coins * 0.15));
     let boss: number | null = null;
-    for (const b of sim.brutes) {
-      if (b.boss && b.state !== 'idle' && b.state !== 'dead') boss = b.hp / b.maxHp;
+    if (this.mode === 'playing' || this.mode === 'paused') {
+      for (const b of sim.brutes) {
+        if (b.boss && b.state !== 'idle' && b.state !== 'dead') boss = b.hp / b.maxHp;
+      }
     }
     this.hud.setBoss(boss);
   }

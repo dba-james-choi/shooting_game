@@ -80,9 +80,13 @@ const ENGAGE = 24;
 const HORDE_COLUMN = 14;
 
 /** Procedurally builds level `index` (1-based). Same index -> same level. */
+/** Difficulty stops growing past this level (later levels still get unique layouts). */
+export const MAX_DIFFICULTY_LEVEL = 60;
+
 export function generateLevel(index: number, tuning: Partial<Tuning> = {}): LevelDef {
+  index = Math.max(1, Math.floor(index) || 1);
   const rng = new Rng(hashInt(index * 7919 + 17));
-  const D = difficulty(index);
+  const D = difficulty(Math.min(index, MAX_DIFFICULTY_LEVEL));
   const lvl: LevelDef = {
     index,
     length: 0,
@@ -95,11 +99,14 @@ export function generateLevel(index: number, tuning: Partial<Tuning> = {}): Leve
     boss: index % 5 === 0,
   };
   const tune = { ...DEFAULT_TUNING, ...tuning };
-  const u = expectedUpgrades(index);
+  const u = expectedUpgrades(Math.min(index, MAX_DIFFICULTY_LEVEL));
   const base = startSoldiers(u);
   const fire = BASE_FIRE_RATE * rateMul(u) * damageMul(u);
   const ctx: Ctx = { rng, D, budget: MAX_ENEMIES - 200, squad: base, gates: 0, tune, fire, base };
 
+  // boss levels keep part of the enemy budget for the boss's runtime minion waves
+  const reserve = lvl.boss ? 1200 : 0;
+  ctx.budget -= reserve;
   lvl.sections = [];
   let z = 14;
   lvl.sections.push({ z, kind: 'opening', expected: ctx.squad });
@@ -127,13 +134,9 @@ export function generateLevel(index: number, tuning: Partial<Tuning> = {}): Leve
         break;
     }
   }
-  // boss levels keep part of the enemy budget for the boss's minion waves
-  const reserve = lvl.boss ? Math.min(1400, Math.round(ctx.squad * 9)) : 0;
-  ctx.budget -= reserve;
   lvl.sections.push({ z, kind: 'horde', expected: Math.round(ctx.squad) });
   z = horde(lvl, z, ctx);
   if (lvl.boss) {
-    ctx.budget += reserve;
     lvl.sections.push({ z, kind: 'boss', expected: Math.round(ctx.squad) });
     z = bossBeat(lvl, z, ctx);
   }
