@@ -253,6 +253,9 @@ export class Game {
       sim.events.length = 0;
       sim.deathCount = 0;
       sim.hitCount = 0;
+      sim.shotsFired = 0;
+      sim.propHits = 0;
+      sim.enemyHits = 0;
       if (flow.length) this.processEvents(flow);
     }
   }

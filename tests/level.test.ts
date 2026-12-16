@@ -40,3 +40,24 @@ describe('level generator limits', () => {
     }
   });
 });
+
+describe('level layout', () => {
+  it('never places dormant packs over later sections, crates, cages or gates', () => {
+    for (let L = 1; L <= 40; L++) {
+      const lvl = generateLevel(L);
+      const sections = lvl.sections ?? [];
+      for (const p of lvl.packs) {
+        // the section that owns this pack is the last one starting at or before its trigger
+        const own = sections.filter((s) => s.z <= p.trigger + 1e-6).pop();
+        const next = sections.find((s) => s.z > (own?.z ?? -Infinity));
+        if (own?.kind === 'horde' || own?.kind === 'boss') continue; // the final sections run to the end
+        if (next) expect(p.z + p.l, `L${L} pack at ${p.z.toFixed(0)} spills into ${next.kind}`).toBeLessThanOrEqual(next.z + 1e-6);
+      }
+      for (const g of lvl.gates) {
+        for (const p of lvl.packs) {
+          if (g.z > p.z && g.z < p.z + p.l) throw new Error(`L${L}: gate at ${g.z} inside a pack`);
+        }
+      }
+    }
+  });
+});

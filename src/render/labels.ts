@@ -62,6 +62,7 @@ export function drawLabel(canvas: HTMLCanvasElement, text: string, style: LabelS
 }
 
 const cache = new Map<string, THREE.CanvasTexture>();
+const CACHE_MAX = 160;
 
 function makeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
@@ -80,6 +81,12 @@ export function labelTexture(text: string, style: LabelStyle): THREE.CanvasTextu
     canvas.height = style.h ?? 160;
     drawLabel(canvas, text, style);
     tex = makeTexture(canvas);
+    if (cache.size >= CACHE_MAX) {
+      // evict the oldest entry; materials using it re-upload on demand if it is still shown
+      const oldest = cache.keys().next().value as string;
+      cache.get(oldest)?.dispose();
+      cache.delete(oldest);
+    }
     cache.set(key, tex);
   }
   return tex;

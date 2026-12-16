@@ -257,14 +257,19 @@ function crateRun(lvl: LevelDef, z: number, ctx: Ctx, withPack: boolean, payback
     const kinds: CrateKind[] = ['rate', 'rate', 'power', 'power', 'multi'];
     const kind = rng.pick(kinds);
     const pSide = both ? rng.sign() : side;
-    lvl.crates.push({ x: pSide * CRATE_X, z: end + 1, kind, value: 1, hp: Math.round(8 + 5 * D.d) });
+    lvl.crates.push({ x: pSide * CRATE_X, z: end + 1, kind, value: 1, hp: Math.round((6 + 2.5 * D.d) * ctx.fire) });
   }
+  let sectionEnd = end + 14;
   if (withPack && D.d >= 1) {
     const count = take(ctx, ctx.squad * packRatio(ctx) * 0.35);
-    if (count > 0) lvl.packs.push(pack(ctx, both ? 0 : -side * 1.8, z + ENGAGE, z + 2, count, packP(ctx) * 0.8, 4.5));
+    if (count > 0) {
+      const p = pack(ctx, both ? 0 : -side * 1.8, z + ENGAGE, z + 2, count, packP(ctx) * 0.8, 4.5);
+      lvl.packs.push(p);
+      sectionEnd = Math.max(sectionEnd, p.z + p.l + 6);
+    }
     setSquad(ctx, ctx.squad - count * 0.03);
   }
-  return end + 14;
+  return sectionEnd;
 }
 
 function gates(lvl: LevelDef, z: number, ctx: Ctx): number {
@@ -353,10 +358,15 @@ function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
     lvl.brutes.push({ x: nb === 1 ? rng.range(-2, 2) : i === 0 ? -2.4 : 2.4, z: z + ENGAGE - 2 + i * 3, hp, trigger: z });
   }
   const count = take(ctx, ctx.squad * packRatio(ctx) * 0.5);
-  if (count > 0) lvl.packs.push(pack(ctx, 0, z + ENGAGE + 2, z, count, packP(ctx) * 0.8));
+  let sectionEnd = z + ENGAGE + 16;
+  if (count > 0) {
+    const p = pack(ctx, 0, z + ENGAGE + 2, z, count, packP(ctx) * 0.8);
+    lvl.packs.push(p);
+    sectionEnd = Math.max(sectionEnd, p.z + p.l + 6);
+  }
   sideCrates(lvl, ctx, rng.sign(), z + 2, 5);
   setSquad(ctx, ctx.squad - nb * 2 - count * 0.02);
-  return z + ENGAGE + 16;
+  return sectionEnd;
 }
 
 /** Boss arena: a giant that spawns minion waves; a crate column on each side to keep growing. */

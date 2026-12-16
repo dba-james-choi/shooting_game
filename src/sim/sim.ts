@@ -626,8 +626,8 @@ export class Sim {
         const dx = cx - x;
         const dz = cz - z;
         const d = Math.hypot(dx, dz) || 1e-3;
-        // charge when close to the squad
-        const sp = this.espeed[j] * (d < 10 ? 1.4 : 1);
+        // charge when close to the squad; once the level is over, gather around and stop
+        const sp = this.state === 'running' ? this.espeed[j] * (d < 10 ? 1.4 : 1) : d < 4 ? 0 : this.espeed[j] * 0.6;
         this.evx[j] += ((dx / d) * sp - this.evx[j]) * a;
         this.evz[j] += ((dz / d) * sp - this.evz[j]) * a;
         x += this.evx[j] * dt;
@@ -661,7 +661,7 @@ export class Sim {
       }
     }
     this.threat = threat;
-    if (this.state === 'running') this.separate();
+    this.separate();
   }
 
   /** Pushes overlapping enemies apart (one relaxation pass over the grid). */

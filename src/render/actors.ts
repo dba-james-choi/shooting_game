@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BARREL_R, BRUTE_R, CAGE_HD, CAGE_HW } from '../sim/constants';
 import type { Barrel, Brute, Cage } from '../sim/sim';
 import { labelTexture } from './labels';
@@ -91,7 +92,7 @@ export class BruteView {
     else bob = Math.sin(time * 2) * 0.04;
     this.body.rotation.x = lean;
     this.body.position.y = bob;
-    const f = b.hitT > 0 ? b.hitT * (b.boss ? 3 : 8) : 0;
+    const f = b.hitT > 0 ? Math.min(0.28, b.hitT * 3) : 0;
     this.mat.emissive.setRGB(f, f, f);
     if (!b.boss) this.bar.set(b.hp / b.maxHp);
   }
@@ -192,36 +193,26 @@ export class CageView {
     const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.2, d + 0.2), this.baseMat);
     base.position.y = 0.1;
     base.receiveShadow = true;
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.16, d + 0.2), this.barsMat);
-    roof.position.y = 2.0;
-    roof.castShadow = true;
-    this.root.add(base, roof);
-    const postGeo = new THREE.BoxGeometry(0.14, 1.85, 0.14);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const p = new THREE.Mesh(postGeo, this.barsMat);
-        p.position.set((sx * w) / 2, 1.05, (sz * d) / 2);
-        p.castShadow = true;
-        this.root.add(p);
-      }
-    }
-    const rodGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.8, 5);
+    // roof, posts and bars share one material: merge them into a single mesh (one draw call)
+    const parts: THREE.BufferGeometry[] = [];
+    const place = (g: THREE.BufferGeometry, x: number, y: number, z: number) => {
+      g.translate(x, y, z);
+      g.deleteAttribute('uv');
+      parts.push(g.index ? g.toNonIndexed() : g);
+    };
+    place(new THREE.BoxGeometry(w + 0.2, 0.16, d + 0.2), 0, 2.0, 0);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) place(new THREE.BoxGeometry(0.14, 1.85, 0.14), (sx * w) / 2, 1.05, (sz * d) / 2);
     for (let i = 1; i < 7; i++) {
-      const x = -w / 2 + (i * w) / 7;
-      for (const sz of [-1, 1]) {
-        const r = new THREE.Mesh(rodGeo, this.barsMat);
-        r.position.set(x, 1.05, (sz * d) / 2);
-        this.root.add(r);
-      }
+      for (const sz of [-1, 1]) place(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 5), -w / 2 + (i * w) / 7, 1.05, (sz * d) / 2);
     }
     for (let i = 1; i < 5; i++) {
-      const z = -d / 2 + (i * d) / 5;
-      for (const sx of [-1, 1]) {
-        const r = new THREE.Mesh(rodGeo, this.barsMat);
-        r.position.set((sx * w) / 2, 1.05, z);
-        this.root.add(r);
-      }
+      for (const sx of [-1, 1]) place(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 5), (sx * w) / 2, 1.05, -d / 2 + (i * d) / 5);
     }
+    const frameGeo = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    const frame = new THREE.Mesh(frameGeo ?? new THREE.BufferGeometry(), this.barsMat);
+    frame.castShadow = true;
+    this.root.add(base, frame);
     const n = Math.min(6, Math.max(2, Math.round(c.value / 4)));
     for (let i = 0; i < n; i++) {
       const m = new THREE.Mesh(soldierGeoCache, prisonerMat);

@@ -20,7 +20,21 @@ export const CRATE_STYLES: Record<CrateKind, CrateStyle> = {
 
 export const GATE_COLORS = { add: '#2f8cff', mul: '#17c27a', neg: '#ff3b4f' };
 
-const crateGeo = new THREE.BoxGeometry(CRATE_HW * 2, 0.95, CRATE_HD * 2);
+/** Box with its faces regrouped: [sides (4 faces), top, front] = 3 draw calls instead of 6. */
+function crateGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(CRATE_HW * 2, 0.95, CRATE_HD * 2);
+  const idx = g.getIndex()!.array;
+  const face = (f: number) => Array.from(idx.slice(f * 6, f * 6 + 6));
+  // BoxGeometry face order: +x, -x, +y (top), -y, +z (front), -z
+  g.setIndex([...face(0), ...face(1), ...face(3), ...face(5), ...face(2), ...face(4)]);
+  g.clearGroups();
+  g.addGroup(0, 24, 0);
+  g.addGroup(24, 6, 1);
+  g.addGroup(30, 6, 2);
+  return g;
+}
+
+const crateGeo = crateGeometry();
 const barGeo = new THREE.PlaneGeometry(1, 0.12);
 const barBgMat = new THREE.MeshBasicMaterial({ color: '#11162b', transparent: true, opacity: 0.75 });
 
@@ -40,15 +54,8 @@ class CrateView {
     this.sideMat = new THREE.MeshLambertMaterial({ color: st.side, transparent: true });
     this.labelMat = new THREE.MeshBasicMaterial({ map: labelTexture(st.label(c.value), st.style), transparent: true });
     this.topMat = new THREE.MeshLambertMaterial({ color: st.style.bg, transparent: true });
-    // +x, -x, +y(top), -y, +z(front, faces camera), -z
-    this.box = new THREE.Mesh(crateGeo, [
-      this.sideMat,
-      this.sideMat,
-      this.topMat,
-      this.sideMat,
-      this.labelMat,
-      this.sideMat,
-    ]);
+    // groups: sides, top, front (faces the camera)
+    this.box = new THREE.Mesh(crateGeo, [this.sideMat, this.topMat, this.labelMat]);
     this.box.position.y = 0.475;
     this.box.castShadow = true;
     this.root.add(this.box);
@@ -284,8 +291,8 @@ export class PropsView {
   }
 
   update(sim: Sim, dt: number, time: number): void {
-    const near = sim.cz - 20;
-    const far = sim.cz + 190;
+    const near = sim.cz - 18;
+    const far = sim.cz + 135;
     for (let i = 0; i < this.crates.length; i++) {
       const c = sim.crates[i];
       const v = this.crates[i];
