@@ -44,12 +44,17 @@ void main() {
 /**
  * Post-processing chain: scene -> HDR (MSAA) target -> bloom -> grade -> tone map + sRGB.
  * Tone mapping happens once, in the output pass.
+ *
+ * Needs float color buffers; on GPUs without them `supported` is false and the renderer
+ * falls back to drawing straight to the canvas (same as the low quality setting).
  */
 export class PostFX {
-  private composer: EffectComposer;
+  readonly supported: boolean;
+  private composer: EffectComposer | null = null;
   private readonly bloom: UnrealBloomPass;
   private readonly grade: ShaderPass;
   private readonly renderPass: RenderPass;
+  private readonly maxSamples: number;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -57,17 +62,20 @@ export class PostFX {
     camera: THREE.Camera,
     samples: number,
   ) {
+    const ext = renderer.extensions;
+    this.supported = ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
+    this.maxSamples = renderer.capabilities.maxSamples ?? 0;
     this.renderPass = new RenderPass(scene, camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.32, 1.0);
     this.grade = new ShaderPass(GradeShader);
-    this.composer = this.makeComposer(samples);
+    if (this.supported) this.composer = this.makeComposer(samples);
   }
 
   private makeComposer(samples: number): EffectComposer {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     const rt = new THREE.WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
       type: THREE.HalfFloatType,
-      samples,
+      samples: Math.max(0, Math.min(samples, this.maxSamples)),
     });
     const c = new EffectComposer(this.renderer, rt);
     c.addPass(this.renderPass);
@@ -79,12 +87,10 @@ export class PostFX {
 
   /** Rebuilds the targets with a different MSAA sample count. */
   setSamples(samples: number): void {
-    const cur = this.composer.renderTarget1.samples;
-    if (cur === samples) return;
     const old = this.composer;
-    old.renderTarget1.dispose();
-    old.renderTarget2.dispose();
-    old.passes.at(-1)?.dispose();
+    if (!old || old.renderTarget1.samples === Math.max(0, Math.min(samples, this.maxSamples))) return;
+    old.passes.at(-1)?.dispose(); // the output pass is per composer; the others are shared
+    old.dispose(); // render targets + internal copy pass
     this.composer = this.makeComposer(samples);
   }
 
@@ -93,12 +99,13 @@ export class PostFX {
   }
 
   setSize(width: number, height: number, pixelRatio: number): void {
+    this.grade.uniforms.uAspect.value = width / Math.max(1, height);
+    if (!this.composer) return;
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
-    this.grade.uniforms.uAspect.value = width / Math.max(1, height);
   }
 
   render(dt: number): void {
-    this.composer.render(dt);
+    this.composer?.render(dt);
   }
 }

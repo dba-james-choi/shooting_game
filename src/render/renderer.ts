@@ -330,7 +330,7 @@ export class GameRenderer {
     this.camera.position.set(this.camX + sx, this.camH + sy, -(this.camZ - this.camB));
     this.camera.lookAt(this.camX * 0.8 + sx * 0.5, 0, -lookZ);
     this.env.update(this.camera, sim.cz, time);
-    if (this.quality > 0) this.post.render(dt);
+    if (this.quality > 0 && this.post.supported) this.post.render(dt);
     else this.renderer.render(this.scene, this.camera);
   }
 

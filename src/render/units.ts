@@ -37,6 +37,14 @@ export function writeMatrix(
   arr[o + 15] = 1;
 }
 
+/** Marks only the used part of a dynamic instance buffer for upload. */
+function upload(attr: THREE.BufferAttribute, floats: number): void {
+  if (floats <= 0) return;
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, floats);
+  attr.needsUpdate = true;
+}
+
 function soldierLayer(geo: THREE.BufferGeometry, mat: THREE.Material, cap: number) {
   const anim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
   anim.setUsage(THREE.DynamicDrawUsage);
@@ -49,16 +57,16 @@ function soldierLayer(geo: THREE.BufferGeometry, mat: THREE.Material, cap: numbe
   return { mesh, anim };
 }
 
-/** Instanced squad (detailed front ranks, low-poly rest) and bullet tracers. */
+/** Instanced squad (a detailed subset + low-poly rest) and bullet tracers. */
 export class UnitsView {
-  /** detailed troopers: the first `nearCap` squad members */
+  /** detailed troopers: the first `nearCap` squad members (a stable subset spread through the crowd) */
   readonly soldiers: THREE.InstancedMesh;
   /** low-poly troopers for the rest of a big squad */
   readonly backRanks: THREE.InstancedMesh;
   readonly bullets: THREE.InstancedMesh;
   private readonly anim: THREE.InstancedBufferAttribute;
   private readonly farAnim: THREE.InstancedBufferAttribute;
-  private nearCap = 160;
+  private nearCap = 100;
   private detail = 2;
 
   constructor(scene: THREE.Scene) {
@@ -86,7 +94,7 @@ export class UnitsView {
   }
 
   setQuality(q: number): void {
-    this.nearCap = q >= 2 ? 160 : q === 1 ? 90 : 40;
+    this.nearCap = q >= 2 ? 100 : q === 1 ? 70 : 40;
     const detail = q >= 2 ? 2 : q === 1 ? 1 : 0;
     if (detail === this.detail) return;
     this.detail = detail;
@@ -119,9 +127,10 @@ export class UnitsView {
     }
     this.soldiers.count = nearN;
     this.backRanks.count = sim.count - nearN;
-    for (const m of [this.soldiers, this.backRanks]) m.instanceMatrix.needsUpdate = true;
-    this.anim.needsUpdate = true;
-    this.farAnim.needsUpdate = true;
+    upload(this.soldiers.instanceMatrix, nearN * 16);
+    upload(this.backRanks.instanceMatrix, (sim.count - nearN) * 16);
+    upload(this.anim, nearN * 3);
+    upload(this.farAnim, (sim.count - nearN) * 3);
 
     const barr = this.bullets.instanceMatrix.array as Float32Array;
     for (let i = 0; i < sim.bCount; i++) {
@@ -129,6 +138,6 @@ export class UnitsView {
       writeMatrix(barr, i, sim.bx[i], 0.56, -sim.bz[i], yaw, 1);
     }
     this.bullets.count = sim.bCount;
-    this.bullets.instanceMatrix.needsUpdate = true;
+    upload(this.bullets.instanceMatrix, sim.bCount * 16);
   }
 }
