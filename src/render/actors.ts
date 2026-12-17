@@ -4,6 +4,7 @@ import { BARREL_R, BRUTE_R, CAGE_HD, CAGE_HW } from '../sim/constants';
 import type { Barrel, Brute, Cage } from '../sim/sim';
 import { labelTexture } from './labels';
 import { bossGeometry, bruteGeometry, soldierGeometry } from './models';
+import { createUnitMaterial } from './unitMaterial';
 
 const barGeo = new THREE.PlaneGeometry(1, 0.14);
 const barBgMat = new THREE.MeshBasicMaterial({ color: '#11162b', transparent: true, opacity: 0.8, depthWrite: false });
@@ -45,7 +46,8 @@ let bossGeoCache: THREE.BufferGeometry | null = null;
 export class BruteView {
   readonly root = new THREE.Group();
   private readonly body: THREE.Mesh;
-  private readonly mat: THREE.MeshLambertMaterial;
+  private readonly mat: THREE.MeshStandardMaterial;
+  private readonly anim = { value: new THREE.Vector3(0, 0, 1) };
   private readonly bar = new HealthBar(1.8);
   private readonly scale: number;
   private dying = 0;
@@ -55,7 +57,7 @@ export class BruteView {
     let geo: THREE.BufferGeometry;
     if (b.boss) geo = bossGeoCache ??= bossGeometry();
     else geo = bruteGeoCache ??= bruteGeometry();
-    this.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.mat = createUnitMaterial(this.anim);
     this.body = new THREE.Mesh(geo, this.mat);
     this.body.castShadow = true;
     this.scale = (b.r ?? BRUTE_R) / 0.95;
@@ -86,6 +88,8 @@ export class BruteView {
     this.body.rotation.y = Math.atan2(-b.fx, b.fz);
     let lean = 0;
     let bob = 0;
+    // leg swing on the GPU: sin(time * 11 * speed); the body bob runs at twice that (one per step)
+    this.anim.value.set(0, b.state === 'walk' ? 0.75 : 0, (b.boss ? 3.5 : 6) / 11);
     if (b.state === 'walk') bob = Math.abs(Math.sin(time * (b.boss ? 3.5 : 6))) * 0.12 * this.scale;
     else if (b.state === 'windup') lean = -0.35 * (1 - Math.max(0, b.t) / b.windup);
     else if (b.state === 'recover') lean = 0.3 * Math.max(0, b.t / 0.85);
@@ -140,11 +144,11 @@ const barrelGeo = new THREE.CylinderGeometry(BARREL_R * 0.95, BARREL_R, 0.95, 14
 
 export class BarrelView {
   readonly root = new THREE.Group();
-  private readonly mat: THREE.MeshLambertMaterial;
+  private readonly mat: THREE.MeshStandardMaterial;
   done = false;
 
   constructor(b: Barrel) {
-    this.mat = new THREE.MeshLambertMaterial({ map: hazardTexture() });
+    this.mat = new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.42, metalness: 0.45 });
     const m = new THREE.Mesh(barrelGeo, this.mat);
     m.position.y = 0.475;
     m.castShadow = true;
@@ -174,12 +178,12 @@ export class BarrelView {
 }
 
 let soldierGeoCache: THREE.BufferGeometry | null = null;
-const prisonerMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+let prisonerMat: THREE.MeshStandardMaterial | null = null;
 
 export class CageView {
   readonly root = new THREE.Group();
-  private readonly barsMat = new THREE.MeshLambertMaterial({ color: '#c7cede' });
-  private readonly baseMat = new THREE.MeshLambertMaterial({ color: '#3a405c' });
+  private readonly barsMat = new THREE.MeshStandardMaterial({ color: '#c7cede', roughness: 0.3, metalness: 0.85 });
+  private readonly baseMat = new THREE.MeshStandardMaterial({ color: '#3a405c', roughness: 0.6, metalness: 0.3 });
   private readonly prisoners: THREE.Mesh[] = [];
   private readonly bar = new HealthBar(2.0);
   private readonly label: THREE.Mesh;
@@ -188,6 +192,7 @@ export class CageView {
 
   constructor(c: Cage) {
     soldierGeoCache ??= soldierGeometry();
+    prisonerMat ??= createUnitMaterial();
     const w = CAGE_HW * 2;
     const d = CAGE_HD * 2;
     const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.2, d + 0.2), this.baseMat);

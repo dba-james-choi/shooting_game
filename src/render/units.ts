@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { easeOutBack } from '../core/math';
 import { MAX_BULLETS, MAX_SOLDIERS, SQUAD_SPEED } from '../sim/constants';
 import type { Sim } from '../sim/sim';
-import { soldierGeometry } from './models';
+import { farSoldierGeometry, soldierGeometry } from './models';
+import { createUnitMaterial } from './unitMaterial';
 
 /** Writes a yaw-rotated, uniformly scaled transform into a matrix array (column-major). */
 export function writeMatrix(
@@ -36,47 +37,91 @@ export function writeMatrix(
   arr[o + 15] = 1;
 }
 
-/** Instanced squad and bullet tracers. */
+function soldierLayer(geo: THREE.BufferGeometry, mat: THREE.Material, cap: number) {
+  const anim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+  anim.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('iAnim', anim);
+  const mesh = new THREE.InstancedMesh(geo, mat, cap);
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  return { mesh, anim };
+}
+
+/** Instanced squad (detailed front ranks, low-poly rest) and bullet tracers. */
 export class UnitsView {
+  /** detailed troopers: the first `nearCap` squad members */
   readonly soldiers: THREE.InstancedMesh;
+  /** low-poly troopers for the rest of a big squad */
+  readonly backRanks: THREE.InstancedMesh;
   readonly bullets: THREE.InstancedMesh;
+  private readonly anim: THREE.InstancedBufferAttribute;
+  private readonly farAnim: THREE.InstancedBufferAttribute;
+  private nearCap = 160;
+  private detail = 2;
 
   constructor(scene: THREE.Scene) {
-    const unitMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.soldiers = new THREE.InstancedMesh(soldierGeometry(), unitMat, MAX_SOLDIERS);
-    this.soldiers.castShadow = true;
-    this.soldiers.frustumCulled = false;
-    this.soldiers.count = 0;
-    this.soldiers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const mat = createUnitMaterial();
+    const near = soldierLayer(soldierGeometry(this.detail), mat, MAX_SOLDIERS);
+    const far = soldierLayer(farSoldierGeometry(), mat, MAX_SOLDIERS);
+    this.soldiers = near.mesh;
+    this.anim = near.anim;
+    this.backRanks = far.mesh;
+    this.farAnim = far.anim;
 
-    const bulletGeo = new THREE.BoxGeometry(0.09, 0.09, 1.0);
+    const bulletGeo = new THREE.BoxGeometry(0.06, 0.06, 1.0);
     bulletGeo.translate(0, 0, 0.42); // tail extends behind the head
     this.bullets = new THREE.InstancedMesh(
       bulletGeo,
-      new THREE.MeshBasicMaterial({ color: '#ffb92e', toneMapped: false }),
+      // HDR color: bright enough to bloom
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.05, 0.3), toneMapped: false }),
       MAX_BULLETS,
     );
     this.bullets.frustumCulled = false;
     this.bullets.count = 0;
     this.bullets.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.bullets.renderOrder = 4;
-    scene.add(this.soldiers, this.bullets);
+    scene.add(this.soldiers, this.backRanks, this.bullets);
+  }
+
+  setQuality(q: number): void {
+    this.nearCap = q >= 2 ? 160 : q === 1 ? 90 : 40;
+    const detail = q >= 2 ? 2 : q === 1 ? 1 : 0;
+    if (detail === this.detail) return;
+    this.detail = detail;
+    const geo = soldierGeometry(detail);
+    geo.setAttribute('iAnim', this.anim);
+    this.soldiers.geometry.dispose();
+    this.soldiers.geometry = geo;
   }
 
   update(sim: Sim, time: number): void {
-    const arr = this.soldiers.instanceMatrix.array as Float32Array;
     const run = Math.min(1, sim.speed / SQUAD_SPEED);
+    const nearN = Math.min(sim.count, this.nearCap);
     for (let i = 0; i < sim.count; i++) {
+      const isNear = i < nearN;
+      const arr = (isNear ? this.soldiers : this.backRanks).instanceMatrix.array as Float32Array;
+      const an = (isNear ? this.anim : this.farAnim).array as Float32Array;
+      const o = isNear ? i : i - nearN;
       const age = sim.sAge[i];
       const s = age < 0.35 ? Math.max(0.05, easeOutBack(age / 0.35)) : 1;
-      const ph = time * 13 + i * 1.73;
+      const phase = i * 1.73;
       const moving = run > 0.1 || age < 3;
-      const bob = moving ? Math.abs(Math.sin(ph)) * 0.08 : Math.sin(time * 3 + i) * 0.01 + 0.01;
-      const sway = moving ? Math.sin(ph) * 0.08 : 0;
-      writeMatrix(arr, i, sim.sx[i], bob, -sim.sz[i], sway, s);
+      const amp = moving ? 0.55 + run * 0.25 : 0;
+      // the GPU swings the legs with sin(time * 11 * speed + phase); the bob matches the step
+      const bob = moving ? Math.abs(Math.sin(time * 11 * 1.1 + phase)) * 0.05 : Math.sin(time * 3 + i) * 0.01 + 0.01;
+      const sway = moving ? Math.sin(time * 5.5 + phase) * 0.06 : 0;
+      writeMatrix(arr, o, sim.sx[i], bob, -sim.sz[i], sway, s);
+      an[o * 3] = phase;
+      an[o * 3 + 1] = amp;
+      an[o * 3 + 2] = 1.1;
     }
-    this.soldiers.count = sim.count;
-    this.soldiers.instanceMatrix.needsUpdate = true;
+    this.soldiers.count = nearN;
+    this.backRanks.count = sim.count - nearN;
+    for (const m of [this.soldiers, this.backRanks]) m.instanceMatrix.needsUpdate = true;
+    this.anim.needsUpdate = true;
+    this.farAnim.needsUpdate = true;
 
     const barr = this.bullets.instanceMatrix.array as Float32Array;
     for (let i = 0; i < sim.bCount; i++) {

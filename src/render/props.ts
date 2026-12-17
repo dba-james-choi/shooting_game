@@ -41,8 +41,8 @@ const barBgMat = new THREE.MeshBasicMaterial({ color: '#11162b', transparent: tr
 class CrateView {
   readonly root = new THREE.Group();
   private readonly box: THREE.Mesh;
-  private readonly sideMat: THREE.MeshLambertMaterial;
-  private readonly topMat: THREE.MeshLambertMaterial;
+  private readonly sideMat: THREE.MeshStandardMaterial;
+  private readonly topMat: THREE.MeshStandardMaterial;
   private readonly labelMat: THREE.MeshBasicMaterial;
   private readonly bar: THREE.Group;
   private readonly barFill: THREE.Mesh;
@@ -51,9 +51,9 @@ class CrateView {
 
   constructor(c: Crate) {
     const st = CRATE_STYLES[c.kind];
-    this.sideMat = new THREE.MeshLambertMaterial({ color: st.side, transparent: true });
+    this.sideMat = new THREE.MeshStandardMaterial({ color: st.side, transparent: true, roughness: 0.38, metalness: 0.15 });
     this.labelMat = new THREE.MeshBasicMaterial({ map: labelTexture(st.label(c.value), st.style), transparent: true });
-    this.topMat = new THREE.MeshLambertMaterial({ color: st.style.bg, transparent: true });
+    this.topMat = new THREE.MeshStandardMaterial({ color: st.style.bg, transparent: true, roughness: 0.38, metalness: 0.15 });
     // groups: sides, top, front (faces the camera)
     this.box = new THREE.Mesh(crateGeo, [this.sideMat, this.topMat, this.labelMat]);
     this.box.position.y = 0.475;
@@ -126,7 +126,7 @@ function gateColor(s: GateSide): string {
 class GateSideView {
   readonly root = new THREE.Group();
   private readonly panelMat: THREE.MeshBasicMaterial;
-  private readonly frameMat: THREE.MeshLambertMaterial;
+  private readonly frameMat: THREE.MeshStandardMaterial;
   private readonly label = new DynamicLabel(256, 128);
   private readonly labelMesh: THREE.Mesh;
   private readonly topGeo: THREE.BoxGeometry;
@@ -146,7 +146,7 @@ class GateSideView {
     });
     const panel = new THREE.Mesh(pg, this.panelMat);
     panel.position.y = 1.3;
-    this.frameMat = new THREE.MeshLambertMaterial({ transparent: true });
+    this.frameMat = new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.3, metalness: 0.35 });
     const p1 = new THREE.Mesh(postGeo, this.frameMat);
     p1.position.set(-w / 2 + 0.12, 1.375, 0);
     const p2 = new THREE.Mesh(postGeo, this.frameMat);
@@ -170,6 +170,7 @@ class GateSideView {
     this.label.set(gateText(s), { bg: color, fg: '#ffffff', border: '#ffffff' });
     this.panelMat.color.set(color);
     this.frameMat.color.set(color).multiplyScalar(0.75);
+    this.frameMat.emissive.set(color).multiplyScalar(0.9 + (s.hitT > 0 ? s.hitT * 8 : 0));
     const flash = s.hitT > 0 ? s.hitT * 4 : 0;
     this.panelMat.opacity = (0.3 + flash + Math.sin(time * 4) * 0.03) * fade;
     this.frameMat.opacity = fade;
@@ -352,7 +353,7 @@ export class PropsView {
 
   private buildFinish(z: number): THREE.Group {
     const g = new THREE.Group();
-    const postMat = new THREE.MeshLambertMaterial({ color: '#ff3d6e' });
+    const postMat = new THREE.MeshStandardMaterial({ color: '#ff3d6e', roughness: 0.4, metalness: 0.2 });
     const x = LANE_HALF + CURB_W / 2;
     for (const s of [-1, 1]) {
       const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 4.8, 0.7), postMat);

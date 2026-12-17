@@ -19,12 +19,16 @@ const FRAG = /* glsl */ `
 varying float vAlpha;
 varying vec3 vColor;
 uniform float uSoft;
+uniform float uBoost;
 void main() {
   vec2 p = gl_PointCoord - 0.5;
   float d = length(p) * 2.0;
   if (d > 1.0) discard;
   float a = vAlpha * (1.0 - smoothstep(uSoft, 1.0, d));
-  gl_FragColor = vec4(vColor, a);
+  // hot core for additive sparks (HDR > 1 feeds the bloom pass)
+  vec3 c = vColor * uBoost * (1.0 + (1.0 - d) * (uBoost - 1.0));
+  gl_FragColor = vec4(c, a);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
@@ -47,7 +51,7 @@ export class Particles {
   private readonly material: THREE.ShaderMaterial;
   private readonly geo: THREE.BufferGeometry;
 
-  constructor(cap: number, additive: boolean, soft = 0.45) {
+  constructor(cap: number, additive: boolean, soft = 0.45, boost = 1) {
     this.cap = cap;
     this.pos = new Float32Array(cap * 3);
     this.col = new Float32Array(cap * 3);
@@ -69,7 +73,7 @@ export class Particles {
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
-      uniforms: { uScale: { value: 400 }, uSoft: { value: soft } },
+      uniforms: { uScale: { value: 400 }, uSoft: { value: soft }, uBoost: { value: boost } },
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,

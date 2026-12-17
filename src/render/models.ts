@@ -3,149 +3,277 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 type V3 = [number, number, number];
 
+/** Surface presets: roughness, metalness, emissive strength. */
+const CLOTH: V3 = [0.85, 0, 0];
+const SKIN: V3 = [0.55, 0, 0];
+const PAINT: V3 = [0.42, 0.25, 0];
+const METAL: V3 = [0.32, 0.85, 0];
+/** painted steel armor: brighter and less mirror-like so the swarm stays readable */
+const ARMOR: V3 = [0.42, 0.3, 0];
+const GLASS: V3 = [0.12, 0.3, 0.6];
+const GLOW: V3 = [0.4, 0, 2.6];
+const HORN: V3 = [0.4, 0, 0];
+
+/** Limb ids (see unitMaterial). */
+const LEG_L = 1;
+const LEG_R = 2;
+const ARM_L = 3;
+const ARM_R = 4;
+
 interface Part {
   geo: THREE.BufferGeometry;
   color: THREE.ColorRepresentation;
   pos?: V3;
   rot?: V3;
   scale?: V3;
+  /** roughness, metalness, emissive */
+  surf?: V3;
+  limb?: number;
+  pivot?: number;
 }
 
-/** Bakes colored primitive parts into one non-indexed geometry with vertex colors. */
+/**
+ * Bakes indexed primitives into one indexed geometry with vertex colors and the material
+ * attributes `rme` / `pivot`. Indexed + smooth normals keeps vertex counts low for big crowds.
+ */
 export function bake(parts: Part[]): THREE.BufferGeometry {
   const geos = parts.map((p) => {
-    let g = p.geo.clone();
+    const g = p.geo.index ? p.geo.clone() : p.geo.clone();
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(...(p.pos ?? [0, 0, 0])),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(...(p.rot ?? [0, 0, 0]))),
       new THREE.Vector3(...(p.scale ?? [1, 1, 1])),
     );
     g.applyMatrix4(m);
-    if (g.index) g = g.toNonIndexed();
-    if (g.getAttribute('uv')) g.deleteAttribute('uv');
-    const c = new THREE.Color(p.color);
+    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
     const n = g.getAttribute('position').count;
+    const c = new THREE.Color(p.color);
     const col = new Float32Array(n * 3);
+    const rme = new Float32Array(n * 4);
+    const piv = new Float32Array(n);
+    const s = p.surf ?? CLOTH;
     for (let i = 0; i < n; i++) {
-      col[i * 3] = c.r;
-      col[i * 3 + 1] = c.g;
-      col[i * 3 + 2] = c.b;
+      col.set([c.r, c.g, c.b], i * 3);
+      rme.set([s[0], s[1], s[2], p.limb ?? 0], i * 4);
+      piv[i] = p.pivot ?? 0;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('rme', new THREE.BufferAttribute(rme, 4));
+    g.setAttribute('pivot', new THREE.BufferAttribute(piv, 1));
     return g;
   });
   const merged = mergeGeometries(geos, false);
   if (!merged) throw new Error('mergeGeometries failed');
-  merged.computeVertexNormals();
   merged.computeBoundingSphere();
   return merged;
 }
 
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-const cyl = (rt: number, rb: number, h: number, seg = 7) => new THREE.CylinderGeometry(rt, rb, h, seg);
-const ico = (r: number, detail = 0) => new THREE.IcosahedronGeometry(r, detail);
-const cone = (r: number, h: number, seg = 5) => new THREE.ConeGeometry(r, h, seg);
-const dome = (r: number) => new THREE.SphereGeometry(r, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.55);
+/** Geometry detail per quality level (0 low .. 2 high). */
+function seg(detail: number, hi: number, mid: number, lo: number): number {
+  return detail >= 2 ? hi : detail === 1 ? mid : lo;
+}
 
-/** Squad trooper, ~1.0m tall, facing -Z. */
-export function soldierGeometry(): THREE.BufferGeometry {
+function kit(detail: number) {
+  const sph = (r: number, w = seg(detail, 14, 10, 7), h = seg(detail, 10, 7, 5)) => new THREE.SphereGeometry(r, w, h);
+  const cap = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, seg(detail, 3, 2, 1), seg(detail, 8, 6, 5));
+  const cyl = (rt: number, rb: number, h: number, n = seg(detail, 12, 8, 6)) => new THREE.CylinderGeometry(rt, rb, h, n);
+  const cone = (r: number, h: number, n = seg(detail, 8, 6, 4)) => new THREE.ConeGeometry(r, h, n);
+  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  const dome = (r: number) =>
+    new THREE.SphereGeometry(r, seg(detail, 14, 10, 7), seg(detail, 7, 5, 4), 0, Math.PI * 2, 0, Math.PI * 0.56);
+  /** small details (eyes, hands): fewer segments */
+  const dot = (r: number) => new THREE.SphereGeometry(r, seg(detail, 8, 6, 5), seg(detail, 6, 4, 3));
+  return { sph, cap, cyl, cone, box, dome, dot };
+}
+
+/** Squad trooper, ~1.05 m tall, facing -Z, holding a rifle. */
+export function soldierGeometry(detail = 2): THREE.BufferGeometry {
+  const { sph, cap, cyl, box, dome, dot } = kit(detail);
+  const HIP = 0.38;
   return bake([
-    { geo: box(0.12, 0.3, 0.15), color: '#1b2744', pos: [-0.085, 0.15, 0] },
-    { geo: box(0.12, 0.3, 0.15), color: '#1b2744', pos: [0.085, 0.15, 0] },
-    { geo: cyl(0.17, 0.2, 0.38), color: '#2d6be4', pos: [0, 0.48, 0] },
-    { geo: box(0.27, 0.17, 0.07), color: '#e9f0ff', pos: [0, 0.52, -0.17] },
-    { geo: box(0.25, 0.27, 0.14), color: '#1d3f86', pos: [0, 0.5, 0.2] },
-    { geo: ico(0.17, 1), color: '#f2c38f', pos: [0, 0.82, 0] },
-    { geo: dome(0.2), color: '#2353c4', pos: [0, 0.83, 0.01] },
-    { geo: box(0.28, 0.06, 0.05), color: '#7ef6ff', pos: [0, 0.82, -0.165] },
-    { geo: box(0.075, 0.085, 0.52), color: '#262a33', pos: [0.13, 0.54, -0.24] },
-    { geo: box(0.05, 0.05, 0.1), color: '#4a505c', pos: [0.13, 0.555, -0.53] },
+    // legs + boots swing from the hip
+    { geo: cap(0.07, 0.2), color: '#1c2a4f', pos: [-0.085, 0.2, 0], limb: LEG_L, pivot: HIP },
+    { geo: cap(0.07, 0.2), color: '#1c2a4f', pos: [0.085, 0.2, 0], limb: LEG_R, pivot: HIP },
+    { geo: box(0.12, 0.08, 0.2), color: '#141414', pos: [-0.085, 0.04, -0.03], surf: PAINT, limb: LEG_L, pivot: HIP },
+    { geo: box(0.12, 0.08, 0.2), color: '#141414', pos: [0.085, 0.04, -0.03], surf: PAINT, limb: LEG_R, pivot: HIP },
+    // torso, vest, belt, pack
+    { geo: cap(0.16, 0.2), color: '#3a7bff', pos: [0, 0.54, 0], scale: [1, 1, 0.82] },
+    { geo: box(0.3, 0.24, 0.1), color: '#22355e', pos: [0, 0.56, -0.1], surf: PAINT },
+    { geo: box(0.08, 0.06, 0.04), color: '#c9d4e8', pos: [0.07, 0.6, -0.16], surf: METAL },
+    { geo: cyl(0.165, 0.165, 0.05), color: '#3a2a1a', pos: [0, 0.4, 0], scale: [1, 1, 0.85], surf: PAINT },
+    { geo: box(0.24, 0.28, 0.13), color: '#3567d8', pos: [0, 0.56, 0.17] },
+    { geo: box(0.2, 0.05, 0.02), color: '#9fe8ff', pos: [0, 0.66, 0.24], surf: GLOW },
+    // arms hold the rifle (no swing)
+    { geo: cap(0.05, 0.2), color: '#2f6be0', pos: [-0.17, 0.55, -0.1], rot: [1.1, 0, 0.35] },
+    { geo: cap(0.05, 0.2), color: '#2f6be0', pos: [0.17, 0.55, -0.1], rot: [1.25, 0, -0.25] },
+    { geo: dot(0.045), color: '#e8b98e', pos: [0.05, 0.5, -0.26], surf: SKIN },
+    { geo: dot(0.045), color: '#e8b98e', pos: [0.15, 0.53, -0.2], surf: SKIN },
+    // head, helmet, goggles
+    { geo: sph(0.13), color: '#f0c194', pos: [0, 0.83, 0], surf: SKIN },
+    { geo: dome(0.155), color: '#3d7dff', pos: [0, 0.86, 0.01], surf: PAINT },
+    { geo: cyl(0.175, 0.175, 0.025, seg(detail, 14, 10, 7)), color: '#2457c8', pos: [0, 0.865, 0.01], surf: PAINT },
+    { geo: box(0.2, 0.05, 0.05), color: '#5fe9ff', pos: [0, 0.84, -0.12], surf: GLASS },
+    // rifle
+    { geo: box(0.05, 0.08, 0.46), color: '#2a2d33', pos: [0.1, 0.52, -0.3], surf: METAL },
+    { geo: cyl(0.016, 0.016, 0.24, 6), color: '#1d1f24', pos: [0.1, 0.54, -0.64], rot: [Math.PI / 2, 0, 0], surf: METAL },
+    { geo: box(0.04, 0.12, 0.06), color: '#1d1f24', pos: [0.1, 0.44, -0.3], surf: METAL },
+    { geo: box(0.045, 0.07, 0.14), color: '#4a3726', pos: [0.1, 0.5, -0.02], surf: PAINT },
   ]);
 }
 
-/** Basic swarm imp, ~0.85m tall, facing -Z. */
-export function impGeometry(body = '#d7263d', belly = '#ff6f6f', horn = '#ffe9b8'): THREE.BufferGeometry {
+interface ImpColors {
+  body: string;
+  belly: string;
+  limb: string;
+  horn: string;
+}
+
+function impParts(detail: number, c: ImpColors, extra: Part[] = []): Part[] {
+  const { sph, cap, cone, dot } = kit(detail);
+  const HIP = 0.22;
+  const SHO = 0.5;
+  return [
+    { geo: sph(0.3), color: c.body, pos: [0, 0.42, 0], scale: [1, 1.1, 0.95], surf: SKIN },
+    { geo: sph(0.19), color: c.belly, pos: [0, 0.36, -0.15], scale: [1, 1.1, 0.6], surf: SKIN },
+    { geo: cap(0.065, 0.12), color: c.limb, pos: [-0.12, 0.12, 0], limb: LEG_L, pivot: HIP, surf: SKIN },
+    { geo: cap(0.065, 0.12), color: c.limb, pos: [0.12, 0.12, 0], limb: LEG_R, pivot: HIP, surf: SKIN },
+    { geo: cap(0.05, 0.16), color: c.limb, pos: [-0.3, 0.38, -0.04], rot: [0, 0, 0.3], limb: ARM_L, pivot: SHO, surf: SKIN },
+    { geo: cap(0.05, 0.16), color: c.limb, pos: [0.3, 0.38, -0.04], rot: [0, 0, -0.3], limb: ARM_R, pivot: SHO, surf: SKIN },
+    { geo: cone(0.06, 0.22), color: c.horn, pos: [-0.15, 0.78, -0.02], rot: [0, 0, 0.4], surf: HORN },
+    { geo: cone(0.06, 0.22), color: c.horn, pos: [0.15, 0.78, -0.02], rot: [0, 0, -0.4], surf: HORN },
+    { geo: dot(0.055), color: '#ffe55c', pos: [-0.1, 0.52, -0.26], surf: GLOW },
+    { geo: dot(0.055), color: '#ffe55c', pos: [0.1, 0.52, -0.26], surf: GLOW },
+    { geo: new THREE.BoxGeometry(0.16, 0.035, 0.03), color: '#3a0710', pos: [0, 0.38, -0.29], surf: SKIN },
+    ...extra,
+  ];
+}
+
+const FAR_COLORS: Record<'imp' | 'armored' | 'runner', ImpColors> = {
+  imp: { body: '#d7263d', belly: '#ff7070', limb: '#9e1428', horn: '#fff0c6' },
+  armored: { body: '#a51d33', belly: '#e85a66', limb: '#6e1020', horn: '#d9dee8' },
+  runner: { body: '#ff7a1f', belly: '#ffc36b', limb: '#c2520c', horn: '#3b1a0a' },
+};
+
+/** Distant-swarm LOD (~100 triangles): same silhouette and colors, far fewer vertices. */
+export function farEnemyGeometry(kind: 'imp' | 'armored' | 'runner'): THREE.BufferGeometry {
+  const c = FAR_COLORS[kind];
+  const sph = (r: number) => new THREE.SphereGeometry(r, 7, 5);
+  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  const cone = (r: number, h: number) => new THREE.ConeGeometry(r, h, 3);
+  const parts: Part[] = [
+    { geo: sph(0.3), color: c.body, pos: [0, 0.42, 0], scale: [1, 1.1, 0.95], surf: SKIN },
+    { geo: box(0.24, 0.2, 0.06), color: c.belly, pos: [0, 0.34, -0.26], surf: SKIN },
+    { geo: box(0.11, 0.24, 0.11), color: c.limb, pos: [-0.12, 0.12, 0], limb: LEG_L, pivot: 0.22, surf: SKIN },
+    { geo: box(0.11, 0.24, 0.11), color: c.limb, pos: [0.12, 0.12, 0], limb: LEG_R, pivot: 0.22, surf: SKIN },
+    { geo: cone(0.06, 0.22), color: c.horn, pos: [-0.15, 0.78, -0.02], rot: [0, 0, 0.4], surf: HORN },
+    { geo: cone(0.06, 0.22), color: c.horn, pos: [0.15, 0.78, -0.02], rot: [0, 0, -0.4], surf: HORN },
+    { geo: box(0.28, 0.07, 0.05), color: '#ffe55c', pos: [0, 0.52, -0.27], surf: GLOW },
+  ];
+  if (kind === 'armored') {
+    parts.push(
+      { geo: new THREE.SphereGeometry(0.31, 7, 3, 0, Math.PI * 2, 0, Math.PI * 0.5), color: '#b8c0d0', pos: [0, 0.6, 0], scale: [1, 0.9, 1], surf: ARMOR },
+      { geo: box(0.42, 0.46, 0.06), color: '#8f2a3a', pos: [0.05, 0.38, -0.36], surf: ARMOR },
+    );
+  }
+  if (kind === 'runner') parts.push({ geo: cone(0.06, 0.26), color: c.horn, pos: [0, 0.66, 0.1], rot: [-0.6, 0, 0], surf: HORN });
+  const g = bake(parts);
+  if (kind === 'runner') g.scale(0.88, 0.88, 0.95);
+  return g;
+}
+
+/** Low-poly trooper for the back ranks of a big squad. */
+export function farSoldierGeometry(): THREE.BufferGeometry {
+  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
   return bake([
-    { geo: ico(0.31, 0), color: body, pos: [0, 0.4, 0], scale: [1, 1.15, 0.95] },
-    { geo: ico(0.17, 0), color: belly, pos: [0, 0.33, -0.18], scale: [1, 1.1, 0.55] },
-    { geo: cone(0.065, 0.22, 4), color: horn, pos: [-0.15, 0.76, -0.02], rot: [0, 0, 0.4] },
-    { geo: cone(0.065, 0.22, 4), color: horn, pos: [0.15, 0.76, -0.02], rot: [0, 0, -0.4] },
-    { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [-0.1, 0.5, -0.27] },
-    { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [0.1, 0.5, -0.27] },
+    { geo: box(0.12, 0.34, 0.13), color: '#1c2a4f', pos: [-0.085, 0.19, 0], limb: LEG_L, pivot: 0.38 },
+    { geo: box(0.12, 0.34, 0.13), color: '#1c2a4f', pos: [0.085, 0.19, 0], limb: LEG_R, pivot: 0.38 },
+    { geo: new THREE.CylinderGeometry(0.16, 0.15, 0.42, 6), color: '#3a7bff', pos: [0, 0.56, 0], scale: [1, 1, 0.82] },
+    { geo: box(0.24, 0.28, 0.13), color: '#3567d8', pos: [0, 0.56, 0.17] },
+    { geo: box(0.2, 0.05, 0.02), color: '#9fe8ff', pos: [0, 0.66, 0.24], surf: GLOW },
+    { geo: new THREE.SphereGeometry(0.13, 6, 4), color: '#f0c194', pos: [0, 0.83, 0], surf: SKIN },
+    { geo: new THREE.SphereGeometry(0.155, 7, 3, 0, Math.PI * 2, 0, Math.PI * 0.56), color: '#3d7dff', pos: [0, 0.86, 0.01], surf: PAINT },
+    { geo: box(0.05, 0.08, 0.6), color: '#2a2d33', pos: [0.1, 0.52, -0.36], surf: METAL },
   ]);
 }
 
-/** Armored imp: steel helmet + small shield. */
-export function armoredGeometry(): THREE.BufferGeometry {
-  return bake([
-    { geo: ico(0.33, 0), color: '#a51d33', pos: [0, 0.42, 0], scale: [1, 1.12, 0.95] },
-    { geo: ico(0.18, 0), color: '#e85a66', pos: [0, 0.34, -0.19], scale: [1, 1.1, 0.55] },
-    { geo: dome(0.3), color: '#8e98ab', pos: [0, 0.6, 0], scale: [1, 0.9, 1] },
-    { geo: box(0.07, 0.07, 0.07), color: '#c9d1e0', pos: [0, 0.88, 0] },
-    { geo: cone(0.06, 0.2, 4), color: '#d9dee8', pos: [-0.2, 0.76, 0], rot: [0, 0, 0.7] },
-    { geo: cone(0.06, 0.2, 4), color: '#d9dee8', pos: [0.2, 0.76, 0], rot: [0, 0, -0.7] },
-    { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [-0.1, 0.5, -0.29] },
-    { geo: new THREE.OctahedronGeometry(0.06), color: '#fff27a', pos: [0.1, 0.5, -0.29] },
-    { geo: box(0.42, 0.44, 0.07), color: '#6f7a90', pos: [0.05, 0.36, -0.36] },
-    { geo: box(0.3, 0.06, 0.08), color: '#c9d1e0', pos: [0.05, 0.42, -0.4] },
-  ]);
+/** Basic swarm imp, ~0.85 m tall, facing -Z. */
+export function impGeometry(detail = 2): THREE.BufferGeometry {
+  return bake(impParts(detail, { body: '#d7263d', belly: '#ff7070', limb: '#9e1428', horn: '#fff0c6' }));
+}
+
+/** Armored imp: steel helmet + shield. */
+export function armoredGeometry(detail = 2): THREE.BufferGeometry {
+  const { dome, box, cone } = kit(detail);
+  return bake(
+    impParts(detail, { body: '#a51d33', belly: '#e85a66', limb: '#6e1020', horn: '#d9dee8' }, [
+      { geo: dome(0.31), color: '#b8c0d0', pos: [0, 0.6, 0], scale: [1, 0.9, 1], surf: ARMOR },
+      { geo: cone(0.05, 0.14), color: '#d9dee8', pos: [0, 0.92, 0], surf: METAL },
+      { geo: box(0.42, 0.46, 0.06), color: '#8f2a3a', pos: [0.05, 0.38, -0.36], surf: ARMOR },
+      { geo: box(0.3, 0.06, 0.08), color: '#d0d6e2', pos: [0.05, 0.44, -0.4], surf: METAL },
+    ]),
+  );
 }
 
 /** Runner: small, orange and spiky. */
-export function runnerGeometry(): THREE.BufferGeometry {
+export function runnerGeometry(detail = 2): THREE.BufferGeometry {
+  const { cone } = kit(detail);
+  const g = bake(
+    impParts(detail, { body: '#ff7a1f', belly: '#ffc36b', limb: '#c2520c', horn: '#3b1a0a' }, [
+      { geo: cone(0.06, 0.26), color: '#3b1a0a', pos: [0, 0.66, 0.1], rot: [-0.6, 0, 0], surf: HORN },
+      { geo: cone(0.05, 0.22), color: '#3b1a0a', pos: [0, 0.56, 0.24], rot: [-1.1, 0, 0], surf: HORN },
+    ]),
+  );
+  g.scale(0.88, 0.88, 0.95);
+  return g;
+}
+
+/** Brute: a big horned bruiser with a club (~2.3 m tall at scale 1). */
+export function bruteGeometry(detail = 2): THREE.BufferGeometry {
+  const { sph, cap, cyl, cone } = kit(detail);
   return bake([
-    { geo: ico(0.27, 0), color: '#ff7a1f', pos: [0, 0.34, 0], scale: [0.9, 1.05, 1.15] },
-    { geo: ico(0.14, 0), color: '#ffc36b', pos: [0, 0.3, -0.18], scale: [1, 1, 0.55] },
-    { geo: cone(0.06, 0.26, 4), color: '#3b1a0a', pos: [0, 0.6, 0.06], rot: [-0.6, 0, 0] },
-    { geo: cone(0.05, 0.22, 4), color: '#3b1a0a', pos: [0, 0.52, 0.22], rot: [-1.1, 0, 0] },
-    { geo: new THREE.OctahedronGeometry(0.055), color: '#ffffff', pos: [-0.09, 0.42, -0.24] },
-    { geo: new THREE.OctahedronGeometry(0.055), color: '#ffffff', pos: [0.09, 0.42, -0.24] },
+    { geo: cap(0.16, 0.36), color: '#4a1426', pos: [-0.3, 0.32, 0], limb: LEG_L, pivot: 0.62, surf: SKIN },
+    { geo: cap(0.16, 0.36), color: '#4a1426', pos: [0.3, 0.32, 0], limb: LEG_R, pivot: 0.62, surf: SKIN },
+    { geo: sph(0.78), color: '#8c1d3c', pos: [0, 1.25, 0], scale: [1.05, 0.95, 0.85], surf: SKIN },
+    { geo: sph(0.5), color: '#d65a6d', pos: [0, 1.15, -0.45], scale: [1, 0.9, 0.5], surf: SKIN },
+    { geo: sph(0.42), color: '#9e2445', pos: [0, 2.0, -0.12], surf: SKIN },
+    { geo: cone(0.12, 0.55), color: '#fff0c8', pos: [-0.32, 2.38, -0.05], rot: [0, 0, 0.55], surf: HORN },
+    { geo: cone(0.12, 0.55), color: '#fff0c8', pos: [0.32, 2.38, -0.05], rot: [0, 0, -0.55], surf: HORN },
+    { geo: sph(0.08, 8, 6), color: '#ffe55c', pos: [-0.15, 2.05, -0.48], surf: GLOW },
+    { geo: sph(0.08, 8, 6), color: '#ffe55c', pos: [0.15, 2.05, -0.48], surf: GLOW },
+    { geo: cap(0.14, 0.55), color: '#7a1834', pos: [-0.85, 1.25, -0.1], rot: [0.3, 0, 0.25], surf: SKIN },
+    { geo: cap(0.14, 0.55), color: '#7a1834', pos: [0.85, 1.25, -0.25], rot: [0.9, 0, -0.2], surf: SKIN },
+    { geo: cyl(0.12, 0.22, 1.5, 8), color: '#6b4a2b', pos: [0.95, 1.35, -0.95], rot: [1.25, 0, 0], surf: PAINT },
+    { geo: sph(0.3, 10, 8), color: '#5a3d22', pos: [0.95, 1.2, -1.6], surf: PAINT },
+    { geo: cone(0.07, 0.25), color: '#d9dee8', pos: [1.18, 1.25, -1.6], rot: [0, 0, -1.57], surf: METAL },
+    { geo: cone(0.07, 0.25), color: '#d9dee8', pos: [0.72, 1.25, -1.6], rot: [0, 0, 1.57], surf: METAL },
   ]);
 }
 
-/** Brute: a big horned bruiser with a club (~2.3m tall). */
-export function bruteGeometry(): THREE.BufferGeometry {
+/** Level boss: a crowned giant (scaled up by its view). */
+export function bossGeometry(detail = 2): THREE.BufferGeometry {
+  const { sph, cap, cyl, cone } = kit(detail);
+  const spikes: Part[] = [
+    [0, -0.42],
+    [-0.3, -0.25],
+    [0.3, -0.25],
+    [-0.3, 0.12],
+    [0.3, 0.12],
+  ].map(([x, z]) => ({ geo: cone(0.08, 0.3), color: '#ffe680', pos: [x, 2.66, z] as V3, surf: METAL }));
   return bake([
-    { geo: box(0.32, 0.6, 0.36), color: '#4a1426', pos: [-0.3, 0.3, 0] },
-    { geo: box(0.32, 0.6, 0.36), color: '#4a1426', pos: [0.3, 0.3, 0] },
-    { geo: ico(0.78, 1), color: '#8c1d3c', pos: [0, 1.25, 0], scale: [1.05, 0.95, 0.85] },
-    { geo: ico(0.5, 0), color: '#d65a6d', pos: [0, 1.15, -0.45], scale: [1, 0.9, 0.5] },
-    { geo: ico(0.42, 1), color: '#9e2445', pos: [0, 2.0, -0.12] },
-    { geo: cone(0.12, 0.55, 5), color: '#fff0c8', pos: [-0.32, 2.38, -0.05], rot: [0, 0, 0.55] },
-    { geo: cone(0.12, 0.55, 5), color: '#fff0c8', pos: [0.32, 2.38, -0.05], rot: [0, 0, -0.55] },
-    { geo: new THREE.OctahedronGeometry(0.09), color: '#fff27a', pos: [-0.15, 2.05, -0.5] },
-    { geo: new THREE.OctahedronGeometry(0.09), color: '#fff27a', pos: [0.15, 2.05, -0.5] },
-    { geo: box(0.36, 0.1, 0.1), color: '#2b0a14', pos: [0, 1.85, -0.5] },
-    { geo: box(0.28, 0.85, 0.28), color: '#7a1834', pos: [-0.85, 1.25, -0.1], rot: [0.3, 0, 0.25] },
-    { geo: box(0.28, 0.85, 0.28), color: '#7a1834', pos: [0.85, 1.25, -0.25], rot: [0.9, 0, -0.2] },
-    { geo: cyl(0.12, 0.22, 1.5, 7), color: '#6b4a2b', pos: [0.95, 1.35, -0.95], rot: [1.25, 0, 0] },
-    { geo: ico(0.3, 0), color: '#5a3d22', pos: [0.95, 1.2, -1.6] },
-    { geo: cone(0.07, 0.25, 4), color: '#d9dee8', pos: [1.18, 1.25, -1.6], rot: [0, 0, -1.57] },
-    { geo: cone(0.07, 0.25, 4), color: '#d9dee8', pos: [0.72, 1.25, -1.6], rot: [0, 0, 1.57] },
-  ]);
-}
-
-/** Level boss: a crowned giant (same rig as the brute, scaled up by its view). */
-export function bossGeometry(): THREE.BufferGeometry {
-  return bake([
-    { geo: box(0.34, 0.6, 0.38), color: '#2a1240', pos: [-0.32, 0.3, 0] },
-    { geo: box(0.34, 0.6, 0.38), color: '#2a1240', pos: [0.32, 0.3, 0] },
-    { geo: ico(0.8, 1), color: '#4e1f7a', pos: [0, 1.25, 0], scale: [1.08, 0.98, 0.88] },
-    { geo: ico(0.52, 0), color: '#a78bfa', pos: [0, 1.15, -0.46], scale: [1, 0.9, 0.5] },
-    { geo: ico(0.44, 1), color: '#5b2590', pos: [0, 2.02, -0.1] },
-    { geo: cyl(0.4, 0.36, 0.22, 8), color: '#ffcc33', pos: [0, 2.42, -0.08] },
-    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [0, 2.66, -0.42] },
-    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [-0.3, 2.66, -0.25] },
-    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [0.3, 2.66, -0.25] },
-    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [-0.3, 2.66, 0.12] },
-    { geo: cone(0.08, 0.3, 4), color: '#ffe680', pos: [0.3, 2.66, 0.12] },
-    { geo: cone(0.13, 0.6, 5), color: '#f5f0ff', pos: [-0.4, 2.3, 0.02], rot: [0, 0, 0.9] },
-    { geo: cone(0.13, 0.6, 5), color: '#f5f0ff', pos: [0.4, 2.3, 0.02], rot: [0, 0, -0.9] },
-    { geo: new THREE.OctahedronGeometry(0.1), color: '#5ff3ff', pos: [-0.16, 2.06, -0.5] },
-    { geo: new THREE.OctahedronGeometry(0.1), color: '#5ff3ff', pos: [0.16, 2.06, -0.5] },
-    { geo: box(0.3, 0.9, 0.3), color: '#3d1760', pos: [-0.88, 1.25, -0.1], rot: [0.3, 0, 0.25] },
-    { geo: box(0.3, 0.9, 0.3), color: '#3d1760', pos: [0.88, 1.25, -0.25], rot: [0.9, 0, -0.2] },
-    { geo: cyl(0.07, 0.07, 2.2, 6), color: '#c9a227', pos: [1.0, 1.4, -0.95], rot: [1.25, 0, 0] },
-    { geo: new THREE.OctahedronGeometry(0.32), color: '#5ff3ff', pos: [1.0, 1.05, -2.0] },
+    { geo: cap(0.17, 0.36), color: '#2a1240', pos: [-0.32, 0.32, 0], limb: LEG_L, pivot: 0.62, surf: SKIN },
+    { geo: cap(0.17, 0.36), color: '#2a1240', pos: [0.32, 0.32, 0], limb: LEG_R, pivot: 0.62, surf: SKIN },
+    { geo: sph(0.8), color: '#4e1f7a', pos: [0, 1.25, 0], scale: [1.08, 0.98, 0.88], surf: SKIN },
+    { geo: sph(0.52), color: '#a78bfa', pos: [0, 1.15, -0.46], scale: [1, 0.9, 0.5], surf: SKIN },
+    { geo: sph(0.44), color: '#5b2590', pos: [0, 2.02, -0.1], surf: SKIN },
+    { geo: cyl(0.4, 0.36, 0.22, 10), color: '#ffcc33', pos: [0, 2.42, -0.08], surf: METAL },
+    ...spikes,
+    { geo: cone(0.13, 0.6), color: '#f5f0ff', pos: [-0.4, 2.3, 0.02], rot: [0, 0, 0.9], surf: HORN },
+    { geo: cone(0.13, 0.6), color: '#f5f0ff', pos: [0.4, 2.3, 0.02], rot: [0, 0, -0.9], surf: HORN },
+    { geo: sph(0.1, 8, 6), color: '#5ff3ff', pos: [-0.16, 2.06, -0.5], surf: GLOW },
+    { geo: sph(0.1, 8, 6), color: '#5ff3ff', pos: [0.16, 2.06, -0.5], surf: GLOW },
+    { geo: cap(0.15, 0.6), color: '#3d1760', pos: [-0.88, 1.25, -0.1], rot: [0.3, 0, 0.25], surf: SKIN },
+    { geo: cap(0.15, 0.6), color: '#3d1760', pos: [0.88, 1.25, -0.25], rot: [0.9, 0, -0.2], surf: SKIN },
+    { geo: cyl(0.07, 0.07, 2.2, 8), color: '#c9a227', pos: [1.0, 1.4, -0.95], rot: [1.25, 0, 0], surf: METAL },
+    { geo: sph(0.3, 10, 8), color: '#5ff3ff', pos: [1.0, 1.05, -2.0], surf: GLOW },
   ]);
 }

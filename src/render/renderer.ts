@@ -6,7 +6,9 @@ import type { SimEvent } from '../sim/types';
 import { EnemiesView } from './enemies';
 import { Environment } from './environment';
 import { Particles } from './particles';
+import { PostFX } from './post';
 import { CRATE_STYLES, PropsView } from './props';
+import { unitClock } from './unitMaterial';
 import { UnitsView } from './units';
 
 const C_BLUE = new THREE.Color('#5aa2ff');
@@ -36,8 +38,14 @@ export class GameRenderer {
   readonly units: UnitsView;
   readonly enemies: EnemiesView;
   readonly props = new PropsView();
-  readonly sparks = new Particles(2500, true, 0.25);
-  readonly debris = new Particles(4000, false, 0.55);
+  readonly sparks = new Particles(2500, true, 0.25, 1.7);
+  readonly debris = new Particles(4000, false, 0.55, 1);
+  private readonly post: PostFX;
+  /** Warm flicker in front of the squad while it shoots. */
+  private readonly muzzleLight = new THREE.PointLight('#ffb054', 0, 11, 1.6);
+  /** Short flash for barrel explosions and boss deaths. */
+  private readonly blastLight = new THREE.PointLight('#ff8a3a', 0, 26, 1.4);
+  private blastT = 0;
 
   private camX = 0;
   private camZ = 0;
@@ -57,15 +65,17 @@ export class GameRenderer {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    // Neutral keeps the art palette's hues below ~0.8 and only rolls off highlights (bloom sources)
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.env = new Environment(this.scene);
+    this.env = new Environment(this.scene, this.renderer);
     this.units = new UnitsView(this.scene);
     this.enemies = new EnemiesView(this.scene);
-    this.scene.add(this.props.group, this.sparks.points, this.debris.points);
-    this.resize();
+    this.scene.add(this.props.group, this.sparks.points, this.debris.points, this.muzzleLight, this.blastLight);
+    this.post = new PostFX(this.renderer, this.scene, this.camera, 4);
+    this.setQuality(this.quality);
   }
 
   setSim(sim: Sim): void {
@@ -86,6 +96,7 @@ export class GameRenderer {
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, maxRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h, this.pixelRatio);
     const aspect = w / h;
     this.camera.aspect = aspect;
     // Portrait: high, steep camera that shows the whole lane. Landscape: lower, more cinematic.
@@ -124,7 +135,10 @@ export class GameRenderer {
       shadow.map?.dispose();
       shadow.map = null;
     }
-    for (const m of this.enemies.meshes) m.castShadow = this.quality > 0;
+    this.enemies.setQuality(this.quality);
+    this.units.setQuality(this.quality);
+    // high: MSAA x4 + bloom; medium: bloom without MSAA; low: direct render, no post-processing
+    this.post.setSamples(this.quality === 2 ? 4 : 0);
     this.resize();
   }
 
@@ -154,10 +168,15 @@ export class GameRenderer {
           break;
         case 'explode':
           this.explosion(e.x, e.z, e.value);
+          this.flash(e.x, e.z, 1);
           break;
         case 'bruteSmash':
           this.ring(e.x, e.z, C_DUST, 26, 6, 0.32);
           this.shake(0.35);
+          break;
+        case 'bossDie':
+          this.explosion(e.x, e.z, 6);
+          this.flash(e.x, e.z, 1.6);
           break;
         case 'bruteDie':
           this.burst(e.x, 1.2, e.z, C_BRUTE, 40, 7, 0.3);
@@ -179,8 +198,17 @@ export class GameRenderer {
     }
   }
 
+  private flash(x: number, z: number, k: number): void {
+    this.blastLight.position.set(x, 2.2, -z);
+    this.blastT = 0.35 * k;
+    this.blastLight.userData.k = k;
+  }
+
   /** Death debris, impact puffs and muzzle flashes from the sim's high-frequency counters. */
   consumeBuffers(sim: Sim): void {
+    const shots = sim.shotsFired;
+    this.muzzleLight.intensity = shots > 0 && sim.count > 0 ? (5 + Math.random() * 5) * Math.min(1, 0.35 + shots / 6) : this.muzzleLight.intensity * 0.5;
+    this.muzzleLight.position.set(sim.cx, 1.1, -(sim.cz + 1.6 + Math.sqrt(sim.count) * 0.12));
     const flashes = Math.min(sim.shotsFired, 8);
     for (let k = 0; k < flashes && sim.count > 0; k++) {
       const i = Math.floor(Math.random() * sim.count);
@@ -274,6 +302,12 @@ export class GameRenderer {
   }
 
   frame(sim: Sim, dt: number, time: number): void {
+    unitClock.value = time;
+    if (this.blastT > 0) {
+      this.blastT = Math.max(0, this.blastT - dt);
+      const k = (this.blastLight.userData.k as number) ?? 1;
+      this.blastLight.intensity = (this.blastT / (0.35 * k)) ** 2 * 90 * k;
+    } else this.blastLight.intensity = 0;
     this.props.update(sim, dt, time);
     this.units.update(sim, time);
     this.enemies.update(sim, time);
@@ -296,7 +330,8 @@ export class GameRenderer {
     this.camera.position.set(this.camX + sx, this.camH + sy, -(this.camZ - this.camB));
     this.camera.lookAt(this.camX * 0.8 + sx * 0.5, 0, -lookZ);
     this.env.update(this.camera, sim.cz, time);
-    this.renderer.render(this.scene, this.camera);
+    if (this.quality > 0) this.post.render(dt);
+    else this.renderer.render(this.scene, this.camera);
   }
 
   /** World (sim coords x, height y, sim z) -> CSS pixels. */
