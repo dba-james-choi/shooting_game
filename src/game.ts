@@ -52,6 +52,7 @@ export class Game {
   private revived = false;
   private reviveDelay = -1;
   private reviveTimer = -1;
+  private reviveTotal = REVIVE_TIME;
   /** sim.stats.coins already paid out (kill coins banked when the player revived). */
   private bankedStatCoins = 0;
   private readonly forcedLevel: number;
@@ -146,7 +147,7 @@ export class Game {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'Escape' && this.mode === 'revive') {
-        this.declineRevive();
+        if (this.reviveTimer >= 0) this.declineRevive();
         return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -162,7 +163,12 @@ export class Game {
       if (this.hud.confirm()) e.preventDefault();
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.mode === 'playing') this.pause();
+      if (document.hidden) {
+        if (this.mode === 'playing') this.pause();
+        this.sfx.suspend();
+      } else if (this.mode !== 'paused') {
+        this.sfx.resume();
+      }
     });
     window.addEventListener('pointerdown', () => this.unlockAudio(), { once: true });
   }
@@ -343,19 +349,24 @@ export class Game {
     if (this.reviveDelay >= 0) {
       this.reviveDelay -= dt;
       if (this.reviveDelay < 0) {
+        const cost = reviveCost(this.sim.level.index);
+        const have = this.reviveFunds();
         this.hud.showRevive({
           soldiers: reviveSoldiers(this.sim.stats.maxSoldiers),
-          cost: reviveCost(this.sim.level.index),
-          have: this.reviveFunds(),
+          cost,
+          have,
+          earned: have - this.save.coins,
         });
-        this.reviveTimer = REVIVE_TIME;
-        this.hud.setReviveTime(this.reviveTimer, REVIVE_TIME);
+        // no point making the player wait out the full countdown if they can't pay
+        this.reviveTotal = have >= cost ? REVIVE_TIME : 3;
+        this.reviveTimer = this.reviveTotal;
+        this.hud.setReviveTime(this.reviveTimer, this.reviveTotal);
       }
       return;
     }
     if (this.reviveTimer < 0) return;
     this.reviveTimer -= dt;
-    this.hud.setReviveTime(this.reviveTimer, REVIVE_TIME);
+    this.hud.setReviveTime(this.reviveTimer, this.reviveTotal);
     if (this.reviveTimer <= 0) this.declineRevive();
   }
 
@@ -426,7 +437,14 @@ export class Game {
     }
     storeSave(this.save);
     // snapshot what the result screen shows, so it matches the reward exactly
-    this.lastResult = { won, level: sim.level.index, survivors: sim.count, kills: sim.stats.kills, reward };
+    this.lastResult = {
+      won,
+      level: sim.level.index,
+      survivors: sim.count,
+      kills: sim.stats.kills,
+      reward,
+      revived: this.revived,
+    };
   }
 
   private lastResult: ResultInfo | null = null;

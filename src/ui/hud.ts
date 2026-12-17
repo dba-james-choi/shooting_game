@@ -6,6 +6,8 @@ export interface ResultInfo {
   survivors: number;
   kills: number;
   reward: Reward;
+  /** The run used its revive: kill coins earned before it were paid out at that point. */
+  revived?: boolean;
 }
 
 const ICONS: Record<UpgradeId, string> = {
@@ -118,7 +120,7 @@ export class Hud {
         <div class="revive-ring" data-revive-ring><span data-revive-sec>8</span></div>
         <p class="revive-msg">병사 <b data-revive-n>0</b>명으로 이 자리에서 다시 싸울까요?</p>
         <button class="btn interactive" data-revive-btn>이어하기 <i class="coin"></i><b data-revive-cost>0</b></button>
-        <div class="revive-have">보유 코인 <i class="coin"></i><b data-revive-have>0</b> · 레벨당 1번</div>
+        <div class="revive-have">보유 코인 <i class="coin"></i><b data-revive-have>0</b><span data-revive-earned></span> · 레벨당 1번</div>
         <button class="link-btn interactive" data-revive-skip>포기하기</button>
       </div>`;
     this.levelEl = el(root, '[data-level]');
@@ -317,7 +319,7 @@ export class Hud {
     const r = info.reward;
     el(this.result, '[data-reward]').innerHTML = `
       <div class="rows">
-        <div><span>처치 보상</span><b>${COIN}${fmt(r.kills)}</b></div>
+        <div><span>${info.revived ? '처치 보상 (부활 후)' : '처치 보상'}</span><b>${COIN}${fmt(r.kills)}</b></div>
         ${info.won ? `<div><span>클리어 보너스</span><b>${COIN}${fmt(r.clear)}</b></div>` : ''}
         ${info.won ? `<div><span>생존 보너스</span><b>${COIN}${fmt(r.survivors)}</b></div>` : ''}
       </div>
@@ -328,7 +330,8 @@ export class Hud {
     this.syncOverlay();
   }
 
-  showRevive(info: { soldiers: number; cost: number; have: number }): void {
+  showRevive(info: { soldiers: number; cost: number; have: number; earned: number }): void {
+    el(this.revive, '[data-revive-earned]').textContent = info.earned > 0 ? ` (이번 판 +${fmt(info.earned)} 포함)` : '';
     el(this.revive, '[data-revive-n]').textContent = String(info.soldiers);
     el(this.revive, '[data-revive-cost]').textContent = fmt(info.cost);
     el(this.revive, '[data-revive-have]').textContent = fmt(info.have);

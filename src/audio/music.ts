@@ -101,7 +101,7 @@ export class Music {
       }
       const def = TRACKS[this.track as Exclude<TrackId, 'none'>];
       this.level += (this.intensity - this.level) * 0.08;
-      this.playStep(def, this.step, this.nextTime);
+      if (!this.muted) this.playStep(def, this.step, this.nextTime);
       this.nextTime += 60 / def.bpm / 4;
       this.step++;
     }
