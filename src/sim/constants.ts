@@ -74,6 +74,27 @@ export const CHARGE_MAX = 24;
 /** Bomber: bomb flight time (s) and blast radius (m). */
 export const BOMB_FLIGHT = 1.45;
 export const BOMB_R = 1.8;
+/** Boss scale range for a squad smaller / larger than the fight was sized for (BossDef.expected). */
+export const BOSS_MIN_SCALE = 0.3;
+export const BOSS_MAX_SCALE = 1.3;
+/**
+ * From this level on, packs and brutes are fitted to the squad that actually reaches them (late
+ * levels assume crate pickups a busy squad often misses); FIT_MIN_SCALE is the lowest hp scale.
+ */
+export const FIT_FROM_LEVEL = 25;
+export const FIT_MIN_SCALE = 0.3;
+/**
+ * Flank fire: while no enemy is close, soldiers in the outer part of the formation (beyond
+ * FLANK_OUTER x half-width from the center) aim at the nearest crate / cage on their side of the
+ * lane (|x| >= FLANK_MIN_X) if it is within FLANK_MAX_ANGLE radians of straight ahead
+ */
+export const FLANK_OUTER = 0.35;
+export const FLANK_MIN_X = 2.5;
+export const FLANK_MAX_ANGLE = 0.6;
+/** ...and only if it is at most this far sideways from the soldier (you still have to steer). */
+export const FLANK_REACH = 3.6;
+/** Minion waves never appear closer than this to the squad. */
+export const MINION_MIN_AHEAD = 8;
 
 /** Radius of the blast that clears the area around a revived squad. */
 export const REVIVE_CLEAR_R = 12;

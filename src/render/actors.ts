@@ -109,9 +109,10 @@ export class BruteView {
     let shake = 0;
     const step = (b.boss ? 3.5 : 6) * (b.enraged ? 1.4 : 1);
     // leg swing on the GPU: sin(time * 11 * speed); the body bob runs at twice that (one per step)
-    let swing = b.state === 'walk' ? 0.75 : 0;
-    let swingSpeed = step / 11;
-    if (b.state === 'walk') bob = Math.abs(Math.sin(time * step)) * 0.12 * this.scale;
+    const walking = b.state === 'walk' || b.state === 'retreat';
+    let swing = walking ? 0.75 : 0;
+    let swingSpeed = (b.state === 'retreat' ? -step * 1.6 : step) / 11;
+    if (walking) bob = Math.abs(Math.sin(time * step)) * 0.12 * this.scale;
     else if (b.state === 'windup') lean = -0.35 * (1 - Math.max(0, b.t) / b.windup);
     else if (b.state === 'recover') lean = 0.3 * Math.max(0, b.t / 0.85);
     else if (b.state === 'aim') {

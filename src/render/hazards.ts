@@ -74,7 +74,9 @@ export class HazardView {
     const bombMat = new THREE.MeshStandardMaterial({ color: '#1d1f26', roughness: 0.35, metalness: 0.6, emissive: '#ff7a1a', emissiveIntensity: 0.6 });
     for (let i = 0; i < POOL; i++) {
       const laneMat = warnMaterial(0.5);
-      laneMat.map = this.laneTex;
+      // each lane scrolls its own copy (same image)
+      laneMat.map = this.laneTex.clone();
+      laneMat.map.needsUpdate = true;
       const lane = new THREE.Mesh(laneGeo, laneMat);
       const ring = new THREE.Mesh(ringGeo, warnMaterial(0.85));
       const fill = new THREE.Mesh(fillGeo, warnMaterial(0.3));
@@ -121,8 +123,9 @@ export class HazardView {
     const k = h.total > 0 ? 1 - h.t / h.total : 1;
     const mat = m.material as THREE.MeshBasicMaterial;
     mat.opacity = 0.25 + k * 0.45 + Math.sin(time * 22) * 0.08 * k;
-    this.laneTex.repeat.set(1, len / (h.r * 4));
-    this.laneTex.offset.y = -time * 1.8;
+    const tex = mat.map as THREE.Texture;
+    tex.repeat.set(1, len / (h.r * 4));
+    tex.offset.y = -time * 1.8;
   }
 
   private drawBomb(i: number, h: Hazard, time: number): void {

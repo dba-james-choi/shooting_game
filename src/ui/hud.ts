@@ -186,6 +186,7 @@ export class Hud {
 
   setBoss(f: number | null, name = 'BOSS'): void {
     this.bossEl.classList.toggle('hidden', f === null);
+    this.root.classList.toggle('boss-on', f !== null);
     if (f === null) return;
     this.bossFill.style.width = `${Math.max(0, Math.min(1, f)) * 100}%`;
     const label = el(this.bossEl, '[data-boss-name]');

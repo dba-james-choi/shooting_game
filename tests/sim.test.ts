@@ -35,6 +35,20 @@ describe('sim: crates', () => {
     expect(sim.stats.cratesBroken).toBe(0);
   });
 
+  it('outer ranks of a centered squad break crates on both sides (flank fire)', () => {
+    const sim = makeSim(
+      emptyLevel(200, {
+        crates: [
+          { x: -CRATE_X, z: 16, kind: 'soldier', value: 1, hp: 6 },
+          { x: CRATE_X, z: 16, kind: 'soldier', value: 1, hp: 6 },
+        ],
+      }),
+      { startSoldiers: 20 },
+    );
+    run(sim, 0, 4);
+    expect(sim.stats.cratesBroken).toBe(2);
+  });
+
   it('power-up crates boost the squad', () => {
     const sim = makeSim(
       emptyLevel(200, {

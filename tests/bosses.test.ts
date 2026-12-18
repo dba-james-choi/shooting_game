@@ -117,3 +117,39 @@ describe('revive vs boss attacks', () => {
     expect(sim.hazards.length).toBe(0);
   });
 });
+
+describe('boss fit to the arriving squad', () => {
+  it('scales hp and waves to the squad that arrives, within bounds', () => {
+    const scaled = (squad: number) => {
+      const sim = makeSim(bossLevel({ kind: 'warlord', minions: 40, minionHp: 10, expected: 100 }), { startSoldiers: squad });
+      run(sim, 0, 0.1);
+      const b = bossOf(sim);
+      return { hp: b.maxHp / 1e6, minions: b.boss!.minions, minionHp: b.boss!.minionHp };
+    };
+    expect(scaled(100)).toEqual({ hp: 1, minions: 40, minionHp: 10 });
+    // a bigger squad gets a somewhat tougher boss (hp only, capped)
+    const big = scaled(120);
+    expect(big.hp).toBeCloseTo(1.2, 5);
+    expect(big.minions).toBe(40);
+    expect(big.minionHp).toBe(10);
+    expect(scaled(500).hp).toBeCloseTo(1.3, 5);
+    const half = scaled(50);
+    expect(half.hp).toBeCloseTo(0.5, 5);
+    expect(half.minions).toBe(20);
+    expect(half.minionHp).toBeCloseTo(5, 5);
+    // floor: a tiny squad still faces at least 30% of the boss
+    expect(scaled(10).hp).toBeCloseTo(0.3, 5);
+  });
+
+  it('minion waves never spawn on top of the squad', () => {
+    const sim = makeSim(bossLevel({ kind: 'warlord', minions: 30, minionHp: 1, every: 1 }), { startSoldiers: 30 });
+    run(sim, 0, 0.5);
+    // put the boss right in front of the squad, then wait for its next wave
+    bossOf(sim).z = sim.cz + 4;
+    const first = sim.groups.length;
+    run(sim, 0, 1.6, (s) => s.groups.length > first);
+    expect(sim.groups.length).toBeGreaterThan(first);
+    const g = sim.groups[sim.groups.length - 1];
+    for (let j = g.start; j < g.end; j++) expect(sim.ez[j] - sim.cz).toBeGreaterThanOrEqual(7.9);
+  });
+});

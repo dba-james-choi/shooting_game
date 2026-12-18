@@ -46,6 +46,8 @@ export interface PackDef {
   armorHp: number;
   /** The group wakes up when the squad center passes this z. */
   trigger: number;
+  /** Late levels: squad size this pack was sized for (hp eases off for a smaller squad). */
+  expected?: number;
 }
 
 export interface BarrelDef {
@@ -79,6 +81,11 @@ export interface BossDef {
   bombs?: number;
   /** Hp of each royal guard (queen). */
   guardHp?: number;
+  /**
+   * Squad size the fight was sized for. If a smaller squad arrives, the boss scales its hp and
+   * minion waves down to match (never up), so a lean run meets a fair fight instead of a wall.
+   */
+  expected?: number;
 }
 
 export interface BruteDef {
@@ -88,6 +95,8 @@ export interface BruteDef {
   trigger: number;
   /** Present for the level boss (a giant brute that spawns minions). */
   boss?: BossDef;
+  /** Late levels: squad size this brute was sized for (hp eases off for a smaller squad). */
+  expected?: number;
 }
 
 export interface CageDef {

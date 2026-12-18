@@ -8,6 +8,8 @@ import {
   BOMB_FLIGHT,
   BOMB_R,
   BOSS_COINS,
+  BOSS_MAX_SCALE,
+  BOSS_MIN_SCALE,
   BOSS_R,
   BOSS_REACH,
   BOSS_SMASH_R,
@@ -17,6 +19,11 @@ import {
   BRUTE_REACH,
   BRUTE_SMASH_R,
   BRUTE_SPEED,
+  FIT_MIN_SCALE,
+  FLANK_MAX_ANGLE,
+  FLANK_MIN_X,
+  FLANK_OUTER,
+  FLANK_REACH,
   CHARGE_AIM,
   CHARGE_MAX,
   CHARGE_SPEED,
@@ -41,6 +48,7 @@ import {
   MAX_BULLETS,
   MAX_ENEMIES,
   MAX_SOLDIERS,
+  MINION_MIN_AHEAD,
   SOLDIER_R,
   SQUAD_SPEED,
 } from './constants';
@@ -103,9 +111,11 @@ export interface Group {
   end: number;
   active: boolean;
   alive: number;
+  /** Squad size the group was sized for (0 = no fitting). */
+  expected?: number;
 }
 
-export type BruteState = 'idle' | 'walk' | 'windup' | 'recover' | 'aim' | 'charge' | 'throw' | 'dead';
+export type BruteState = 'idle' | 'walk' | 'windup' | 'recover' | 'aim' | 'charge' | 'throw' | 'retreat' | 'dead';
 
 /** A telegraphed area attack: a charge lane or a bomb's landing spot. */
 export interface Hazard {
@@ -161,6 +171,8 @@ export interface Brute {
   /** Summoned by a queen (rendered as a royal guard). */
   guard: boolean;
   enraged: boolean;
+  /** Squad size a regular brute was sized for (0 = no fitting). */
+  expected: number;
 }
 
 export interface Barrel {
@@ -236,13 +248,14 @@ function makeBrute(id: number, b: BruteDef, guard = false): Brute {
     windup: body[4],
     boss: b.boss ?? null,
     spawnT: b.boss ? 1.5 : 0,
-    abilityT: kind === 'bomber' ? 2 : 2.6,
+    abilityT: 1.5,
     ax: 0,
     az: -1,
     travel: 0,
     phase: 0,
     guard,
     enraged: false,
+    expected: b.expected ?? 0,
   };
 }
 
@@ -334,6 +347,8 @@ export class Sim {
   private readonly nearCages: Cage[] = [];
   private lastCx = 0;
   private threat = false;
+  /** Nearest side crate / cage per lane side (see flankTargets). */
+  private readonly flank: ({ x: number; z: number } | null)[] = [null, null];
 
   // enemy grid (window around the squad)
   private gridZ0 = 0;
@@ -395,6 +410,7 @@ export class Sim {
         end: this.eCount + n,
         active: false,
         alive: n,
+        expected: p.expected ?? 0,
       };
       const cols = Math.max(1, Math.round(Math.sqrt((n * p.w) / Math.max(0.5, p.l))));
       const rows = Math.ceil(n / cols);
@@ -653,11 +669,47 @@ export class Sim {
       if (g.z0 > reach + 40) continue;
       g.active = true;
       for (let j = g.start; j < g.end; j++) if (this.estate[j] === 0) this.estate[j] = 1;
+      // late levels: a pack sized for a bigger squad than the one arriving eases off
+      if (g.expected && this.count < g.expected) {
+        const k = Math.max(FIT_MIN_SCALE, this.count / g.expected);
+        for (let j = g.start; j < g.end; j++) this.ehp[j] *= k;
+      }
       if (g.end - g.start >= 120) this.emit('wave', 0, g.z0, g.alive, this.groups.indexOf(g), '');
     }
     for (const b of this.brutes) {
-      if (b.state === 'idle' && this.cz >= b.trigger) b.state = 'walk';
+      if (b.state === 'idle' && this.cz >= b.trigger) {
+        b.state = 'walk';
+        if (b.boss) this.fitBoss(b);
+        else if (b.expected && this.count < b.expected) {
+          const k = Math.max(FIT_MIN_SCALE, this.count / b.expected);
+          b.hp *= k;
+          b.maxHp *= k;
+        }
+      }
     }
+  }
+
+  /**
+   * Fits a waking boss to the squad that actually arrived (see BossDef.expected): a lean squad
+   * meets a fair fight instead of a wall (hp, waves and guards scale down), and a big one gets a
+   * slightly tougher boss so its moves still show (hp and guards only, capped).
+   */
+  private fitBoss(b: Brute): void {
+    const def = b.boss;
+    if (!def?.expected || this.count <= 0) return;
+    const k = clamp(this.count / def.expected, BOSS_MIN_SCALE, BOSS_MAX_SCALE);
+    if (Math.abs(k - 1) < 0.05) return;
+    b.hp *= k;
+    b.maxHp *= k;
+    b.boss = {
+      ...def,
+      minions: k < 1 ? Math.max(6, Math.round(def.minions * k)) : def.minions,
+      minionHp: k < 1 ? def.minionHp * k : def.minionHp,
+      guardHp: def.guardHp !== undefined ? def.guardHp * k : undefined,
+      // a lean squad also gets more breathing room between charges / volleys, and fewer bombs
+      ability: k < 1 ? (def.ability ?? 4.5) / Math.sqrt(k) : def.ability,
+      bombs: k < 0.6 && def.bombs !== undefined ? Math.min(def.bombs, 2) : def.bombs,
+    };
   }
 
   private cellOf(x: number, z: number): number {
@@ -993,8 +1045,10 @@ export class Sim {
         if (b.travel <= 0 || hitWall) {
           this.removeHazards(b.id);
           this.emit('bruteSmash', b.x, b.z, 0, b.id, 'charge');
+          // like a bull: catch its breath, then back off to line up the next run
           b.state = 'recover';
-          b.t = 1.3;
+          b.t = 1.0;
+          b.travel = -1;
           b.abilityT = b.boss?.ability ?? 4.5;
         }
       } else if (b.state === 'throw') {
@@ -1006,7 +1060,19 @@ export class Sim {
         }
       } else if (b.state === 'recover') {
         b.t -= dt;
-        if (b.t <= 0) b.state = 'walk';
+        if (b.t <= 0) {
+          if (b.travel < 0) {
+            b.travel = 0;
+            b.state = 'retreat';
+            b.t = 4;
+          } else b.state = 'walk';
+        }
+      } else if (b.state === 'retreat') {
+        // backs away (still facing the squad) until it has room for another charge
+        b.t -= dt;
+        b.x = clamp(b.x - b.fx * 2.8 * dt, -LANE_HALF + b.r, LANE_HALF - b.r);
+        b.z -= b.fz * 2.8 * dt;
+        if (b.t <= 0 || dist > 11) b.state = 'walk';
       }
       if (!b.boss && b.z < this.cz - BEHIND_CULL) b.state = 'dead';
     }
@@ -1073,7 +1139,8 @@ export class Sim {
   private throwBombs(b: Brute): void {
     const n = b.boss?.bombs ?? 2;
     const side = this.rng.chance(0.5) ? 1 : -1;
-    const lim = LANE_HALF - 0.5;
+    // keep the whole blast ring (mostly) on the bridge
+    const lim = LANE_HALF - BOMB_R * 0.5;
     const targets: [number, number][] = [
       [this.cx + (this.rng.next() - 0.5) * 0.8, this.cz + (this.rng.next() - 0.5) * 1.2],
       [this.cx + side * (4.4 + this.rng.next() * 0.6), this.cz + (this.rng.next() - 0.5) * 2],
@@ -1170,7 +1237,8 @@ export class Sim {
       const kind: EnemyKind = this.rng.chance(def.runners ?? 0.3) ? 2 : 0;
       const kr = ENEMY_KINDS[kind];
       this.ex[j] = clamp(b.x + (this.rng.next() - 0.5) * 6, -LANE_HALF + kr.r, LANE_HALF - kr.r);
-      this.ez[j] = b.z - b.r - 0.6 - this.rng.next() * 3.5;
+      // they pour out in front of the boss, but never right on top of the squad
+      this.ez[j] = Math.max(b.z - b.r - 0.6 - this.rng.next() * 3.5, this.cz + MINION_MIN_AHEAD + this.rng.next() * 3.5);
       this.evx[j] = 0;
       this.evz[j] = -def.speed;
       this.ekind[j] = kind;
@@ -1216,7 +1284,12 @@ export class Sim {
         for (let j = g.start; j < g.end; j++) if (this.estate[j] === 1) this.killEnemy(j, true);
       }
       // ...and so do its royal guards
-      for (const o of this.brutes) if (o.guard && o.state !== 'dead') o.state = 'dead';
+      for (const o of this.brutes) {
+        if (!o.guard || o.state === 'dead') continue;
+        o.state = 'dead';
+        this.stats.kills++;
+        this.emit('bruteDie', o.x, o.z, 0, o.id, 'guard');
+      }
     } else {
       this.stats.coins += BRUTE_COINS;
       this.emit('bruteDie', b.x, b.z, BRUTE_COINS, b.id, '');
@@ -1225,12 +1298,34 @@ export class Sim {
 
   // ---------------------------------------------------------------- firing
 
+  /**
+   * Flank targets: the nearest crate or cage ahead on each side of the lane (index 0 = left,
+   * 1 = right), or null. Only used while no enemy is close.
+   */
+  private flankTargets(): void {
+    const ft = this.flank;
+    ft[0] = ft[1] = null;
+    if (this.threat) return;
+    const consider = (x: number, z: number) => {
+      if (Math.abs(x) < FLANK_MIN_X) return;
+      const ahead = z - this.cz;
+      if (ahead < 1.5 || ahead > BULLET_RANGE - 3) return;
+      const s = x < 0 ? 0 : 1;
+      const cur = ft[s];
+      if (!cur || z < cur.z) ft[s] = { x, z };
+    };
+    for (const c of this.nearCrates) if (c.alive) consider(c.x, c.z);
+    for (const c of this.nearCages) if (c.alive) consider(c.x, c.z);
+  }
+
   private fire(dt: number): void {
     if (this.count === 0) return;
     const shotsPerSec = this.count * this.fireRate * this.multishot;
     const k = Math.max(1, shotsPerSec / BULLET_BUDGET);
     const period = k / this.fireRate;
     const dmg = this.damage * k;
+    this.flankTargets();
+    const flankFrom = Math.max(0.25, this.shape.halfWidth * FLANK_OUTER);
     for (let i = 0; i < this.count; i++) {
       if (this.sAge[i] < 0.35) continue;
       this.sCool[i] -= dt;
@@ -1239,8 +1334,18 @@ export class Sim {
       if (this.sCool[i] < 0) this.sCool[i] = period * 0.5;
       const ox = this.sx[i] + 0.13;
       const oz = this.sz[i] + 0.5;
+      // outer ranks angle their fire at a crate / cage on their side when nothing is close
+      let a0 = 0;
+      const off = this.sx[i] - this.cx;
+      if (Math.abs(off) > flankFrom) {
+        const t = this.flank[off < 0 ? 0 : 1];
+        if (t && t.z - oz > 1 && Math.abs(t.x - ox) <= FLANK_REACH) {
+          const a = Math.atan2(t.x - ox, t.z - oz);
+          if (Math.abs(a) < FLANK_MAX_ANGLE) a0 = a;
+        }
+      }
       for (let m = 0; m < this.multishot; m++) {
-        const ang = this.multishot === 1 ? 0 : (m / (this.multishot - 1) - 0.5) * 0.16;
+        const ang = a0 + (this.multishot === 1 ? 0 : (m / (this.multishot - 1) - 0.5) * 0.16);
         this.spawnBullet(ox, oz, Math.sin(ang) * BULLET_SPEED, Math.cos(ang) * BULLET_SPEED, dmg);
       }
     }

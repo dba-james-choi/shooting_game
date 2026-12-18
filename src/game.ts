@@ -17,6 +17,10 @@ import { generateLevel } from './sim/level';
 import { Sim } from './sim/sim';
 import type { BossKind, SimEvent } from './sim/types';
 
+import { GameRenderer } from './render/renderer';
+import { Hud, type ResultInfo } from './ui/hud';
+import { Input } from './ui/input';
+
 /** Display names and the one-line tip shown when each boss first uses its special attack. */
 const BOSS_INFO: Record<BossKind, { name: string; tip: string }> = {
   warlord: { name: '대군주', tip: '' },
@@ -25,9 +29,6 @@ const BOSS_INFO: Record<BossKind, { name: string; tip: string }> = {
   queen: { name: '무리의 여왕', tip: '근위병 소환!' },
   twin: { name: '쌍둥이 거인', tip: '남은 쌍둥이가 분노했다!' },
 };
-import { GameRenderer } from './render/renderer';
-import { Hud, type ResultInfo } from './ui/hud';
-import { Input } from './ui/input';
 
 export type Mode = 'menu' | 'playing' | 'paused' | 'revive' | 'result';
 
