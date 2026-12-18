@@ -46,7 +46,10 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-const CLOUD_VERT = /* glsl */ `
+/** Water surface height below the deck (the bridge deck top is y = 0). */
+export const WATER_Y = -6;
+
+const WATER_VERT = /* glsl */ `
 varying vec3 vWorld;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
@@ -54,13 +57,15 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 
-/** A sea of clouds below the bridge: fbm density, fake sun lighting, horizon blend. */
-const CLOUD_FRAG = /* glsl */ `
+/**
+ * Open water under the bridge: summed directional waves plus fine noise ripples for the normal,
+ * Fresnel reflection of the sunset sky, an HDR sun glitter path and a haze into the horizon.
+ */
+const WATER_FRAG = /* glsl */ `
 ${SKY_FN}
 uniform float uTime;
-uniform vec3 uLit;
-uniform vec3 uShade;
 uniform vec3 uDeep;
+uniform vec3 uShallow;
 varying vec3 vWorld;
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -73,30 +78,44 @@ float noise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-float fbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  mat2 r = mat2(1.6, 1.2, -1.2, 1.6);
-  for (int i = 0; i < 5; i++) {
-    v += a * noise(p);
-    p = r * p;
-    a *= 0.5;
-  }
-  return v;
+vec2 waveGrad(vec2 p, float t) {
+  vec2 g = vec2(0.0);
+  // (direction, frequency, amplitude, speed)
+  vec2 d1 = normalize(vec2(0.3, 1.0));
+  vec2 d2 = normalize(vec2(-0.8, 0.6));
+  vec2 d3 = normalize(vec2(0.9, -0.2));
+  vec2 d4 = normalize(vec2(-0.2, -1.0));
+  g += d1 * 0.32 * 0.18 * cos(dot(d1, p) * 0.32 + t * 0.9);
+  g += d2 * 0.55 * 0.10 * cos(dot(d2, p) * 0.55 + t * 1.3);
+  g += d3 * 0.9 * 0.06 * cos(dot(d3, p) * 0.9 + t * 1.7);
+  g += d4 * 1.6 * 0.035 * cos(dot(d4, p) * 1.6 + t * 2.3);
+  // fine ripples
+  vec2 q = p * 1.7 + vec2(t * 0.35, -t * 0.25);
+  float e = 0.08;
+  float n0 = noise(q);
+  g += vec2(noise(q + vec2(e, 0.0)) - n0, noise(q + vec2(0.0, e)) - n0) / e * 0.045;
+  return g;
 }
 void main() {
-  vec2 p = vWorld.xz * 0.018 + vec2(uTime * 0.012, uTime * 0.004);
-  float d = fbm(p);
-  float d2 = fbm(p + uSunDir.xz * 0.06);
-  float dens = smoothstep(0.32, 0.72, d);
-  float lit = clamp(0.55 + (d - d2) * 5.0, 0.0, 1.0);
-  vec3 col = mix(uShade, uLit, lit);
-  col = mix(uDeep, col, dens);
   vec3 toFrag = vWorld - cameraPosition;
   float dist = length(toFrag);
   vec3 dir = toFrag / dist;
-  float haze = smoothstep(90.0, 520.0, dist);
-  col = mix(col, skyColor(dir), haze);
+  // ripples fade with distance (avoids shimmering aliasing far away)
+  float detail = 1.0 - smoothstep(60.0, 320.0, dist);
+  vec2 g = waveGrad(vWorld.xz, uTime) * mix(0.25, 1.0, detail);
+  vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+  vec3 v = -dir;
+  vec3 r = reflect(dir, n);
+  r.y = max(r.y, 0.02);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  float depthTint = 0.5 + 0.5 * n.z;
+  vec3 base = mix(uDeep, uShallow, clamp(depthTint * 0.6 + 0.2, 0.0, 1.0));
+  vec3 col = mix(base, skyColor(normalize(r)), clamp(fres * 0.9 + 0.08, 0.0, 1.0));
+  // sun glitter (HDR, so it sparkles through the bloom pass)
+  float s = max(dot(normalize(r), uSunDir), 0.0);
+  col += uSun * (pow(s, 380.0) * 7.0 + pow(s, 40.0) * 0.25);
+  // haze into the horizon
+  col = mix(col, skyColor(dir), smoothstep(110.0, 620.0, dist));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -242,6 +261,19 @@ function deckTextures(fullW: number): { map: THREE.CanvasTexture; normal: THREE.
   return { map, normal, rough };
 }
 
+/** Horizontal soft-edged band (bridge shadow on the water). */
+function bandTexture(): THREE.CanvasTexture {
+  const [c, x] = canvas(128, 4);
+  const g = x.createLinearGradient(0, 0, 128, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.25, 'rgba(255,255,255,0.85)');
+  g.addColorStop(0.75, 'rgba(255,255,255,0.85)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 128, 4);
+  return new THREE.CanvasTexture(c);
+}
+
 /** Soft radial spot used for lamp light pools. */
 function spotTexture(): THREE.CanvasTexture {
   const [c, x] = canvas(128, 128);
@@ -269,11 +301,12 @@ export class Environment {
   readonly sun: THREE.DirectionalLight;
   private readonly scene: THREE.Scene;
   private readonly sky: THREE.Mesh;
-  private readonly cloudSea: THREE.Mesh;
-  private readonly cloudTime = { value: 0 };
+  private readonly water: THREE.Mesh;
+  private readonly waterTime = { value: 0 };
   private readonly fullW = LANE_HALF * 2 + CURB_W * 2;
   private readonly deck = deckTextures(LANE_HALF * 2 + CURB_W * 2);
   private readonly spotTex = spotTexture();
+  private readonly bandTex = bandTexture();
   private readonly beacons = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 0.4, 0.3), toneMapped: false });
   private bridge: THREE.Group | null = null;
   private clouds: THREE.InstancedMesh | null = null;
@@ -298,24 +331,23 @@ export class Environment {
     this.sky.frustumCulled = false;
     scene.add(this.sky);
 
-    const cloudMat = new THREE.ShaderMaterial({
-      vertexShader: CLOUD_VERT,
-      fragmentShader: CLOUD_FRAG,
+    const waterMat = new THREE.ShaderMaterial({
+      vertexShader: WATER_VERT,
+      fragmentShader: WATER_FRAG,
       uniforms: {
         ...skyUniforms(),
-        uTime: this.cloudTime,
-        uLit: { value: new THREE.Color('#ffe3e6') },
-        uShade: { value: new THREE.Color('#9a86c4') },
-        uDeep: { value: new THREE.Color('#5d4f93') },
+        uTime: this.waterTime,
+        uDeep: { value: new THREE.Color('#123a5c') },
+        uShallow: { value: new THREE.Color('#2f7d8f') },
       },
       fog: false,
     });
-    this.cloudSea = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), cloudMat);
-    this.cloudSea.rotation.x = -Math.PI / 2;
-    this.cloudSea.position.y = -26;
-    this.cloudSea.frustumCulled = false;
-    this.cloudSea.renderOrder = -5;
-    scene.add(this.cloudSea);
+    this.water = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800), waterMat);
+    this.water.rotation.x = -Math.PI / 2;
+    this.water.position.y = WATER_Y;
+    this.water.frustumCulled = false;
+    this.water.renderOrder = -5;
+    scene.add(this.water);
 
     // image-based lighting from the same sky: gives metals and glossy paint something to reflect
     const envScene = new THREE.Scene();
@@ -491,7 +523,7 @@ export class Environment {
     posts.castShadow = true;
     g.add(posts, arms, heads, pools);
 
-    // support pillars disappearing into the clouds
+    // support pillars standing in the water
     const pillarEvery = 36;
     const nP = Math.ceil(len / pillarEvery) * 2;
     const concrete = new THREE.MeshStandardMaterial({ color: '#5a5f86', roughness: 0.85, metalness: 0.05 });
@@ -551,9 +583,19 @@ export class Environment {
     this.bridge = g;
     this.scene.add(g);
 
-    // puffy cloud tops rising out of the cloud sea
+    // soft shadow of the bridge on the water
+    const band = new THREE.Mesh(
+      new THREE.PlaneGeometry(fullW + 5, len),
+      new THREE.MeshBasicMaterial({ map: this.bandTex, color: '#06101c', transparent: true, opacity: 0.55, depthWrite: false }),
+    );
+    band.rotation.x = -Math.PI / 2;
+    band.position.set(2.2, WATER_Y + 0.03, midZ);
+    band.renderOrder = -4;
+    g.add(band);
+
+    // distant puffy clouds floating in the sunset sky
     const rng = new Rng(Math.floor(length));
-    const nClouds = Math.min(110, Math.floor(len / 8));
+    const nClouds = Math.min(60, Math.floor(len / 14));
     const cloudGeo = new THREE.IcosahedronGeometry(1, 2);
     const cloudMat = new THREE.MeshStandardMaterial({
       color: '#f6dde8',
@@ -565,11 +607,11 @@ export class Environment {
     this.cloudBase = new Float32Array(nClouds * 6);
     for (let i = 0; i < nClouds; i++) {
       const side = rng.sign();
-      const x = side * rng.range(14, 90);
-      const z = rng.range(start - 20, end + 40);
-      const sx = rng.range(6, 15);
-      const sy = sx * rng.range(0.45, 0.7);
-      const y = -27 - sy * 0.25;
+      const x = side * rng.range(80, 260);
+      const z = rng.range(start - 20, end + 80);
+      const sx = rng.range(14, 36);
+      const sy = sx * rng.range(0.35, 0.55);
+      const y = rng.range(24, 70);
       const base = [x, y, z, sx, sy, sx * rng.range(0.6, 0.95)];
       this.cloudBase.set(base, i * 6);
       m.makeScale(base[3], base[4], base[5]);
@@ -583,9 +625,9 @@ export class Environment {
 
   update(camera: THREE.Camera, focusZ: number, time: number): void {
     this.sky.position.copy(camera.position);
-    this.cloudSea.position.x = camera.position.x;
-    this.cloudSea.position.z = camera.position.z - 300;
-    this.cloudTime.value = time;
+    this.water.position.x = camera.position.x;
+    this.water.position.z = camera.position.z - 300;
+    this.waterTime.value = time;
     const blink = Math.sin(time * 3.2) > 0.2 ? 1 : 0.08;
     this.beacons.color.setRGB(6 * blink, 0.4 * blink, 0.3 * blink);
     // keep the shadow frustum centered just ahead of the squad

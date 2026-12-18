@@ -380,3 +380,87 @@ export function queenGeometry(detail = 2): THREE.BufferGeometry {
     { geo: cap(0.07, 0.5), color: '#5c2370', pos: [0.55, 1.15, -0.3], rot: [1.0, 0, -0.4], limb: ARM_L, pivot: 1.3, surf: SKIN },
   ]);
 }
+
+export type CatCoat = 'orange' | 'grey' | 'tuxedo' | 'cream' | 'calico';
+
+const COATS: Record<CatCoat, { fur: string; light: string; dark: string; ear: string }> = {
+  orange: { fur: '#f0953a', light: '#fff1dc', dark: '#c4641c', ear: '#ffb3a1' },
+  grey: { fur: '#9ba3b4', light: '#e9edf3', dark: '#6c7487', ear: '#f2b6c0' },
+  tuxedo: { fur: '#2a2b33', light: '#f4f4f4', dark: '#16161b', ear: '#d99aa8' },
+  cream: { fur: '#f3e6d0', light: '#fffaf2', dark: '#c9b79a', ear: '#ffc2c8' },
+  calico: { fur: '#fbf4ea', light: '#ffffff', dark: '#e0812e', ear: '#ffb9c4' },
+};
+
+/**
+ * A swimming cat (~2 m long, stylized), facing -Z. Local y = 0 is the water line: the back and
+ * head poke out, the front paws paddle (limb animation), the tail sticks up behind.
+ */
+export function catGeometry(coat: CatCoat): THREE.BufferGeometry {
+  const c = COATS[coat];
+  const sph = (r: number, w = 14, h = 10) => new THREE.SphereGeometry(r, w, h);
+  const cone = (r: number, h: number) => new THREE.ConeGeometry(r, h, 8);
+  const cap = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, 3, 8);
+  const FUR: V3 = [0.8, 0, 0];
+  const parts: Part[] = [
+    // back (mostly under water) and the head held above it
+    { geo: sph(0.62), color: c.fur, pos: [0, -0.18, 0.15], scale: [0.85, 0.55, 1.45], surf: FUR },
+    { geo: sph(0.46), color: c.fur, pos: [0, 0.32, -0.78], scale: [1.05, 0.95, 0.95], surf: FUR },
+    // muzzle, nose, eyes with highlights
+    { geo: sph(0.17), color: c.light, pos: [-0.1, 0.2, -1.16], scale: [1, 0.8, 0.8], surf: FUR },
+    { geo: sph(0.17), color: c.light, pos: [0.1, 0.2, -1.16], scale: [1, 0.8, 0.8], surf: FUR },
+    { geo: sph(0.06, 8, 6), color: '#ff7d93', pos: [0, 0.29, -1.26], surf: [0.4, 0, 0] },
+    { geo: sph(0.085, 10, 8), color: '#1b1d24', pos: [-0.19, 0.42, -1.13], scale: [1, 1.2, 0.7], surf: [0.15, 0, 0] },
+    { geo: sph(0.085, 10, 8), color: '#1b1d24', pos: [0.19, 0.42, -1.13], scale: [1, 1.2, 0.7], surf: [0.15, 0, 0] },
+    { geo: sph(0.028, 6, 4), color: '#ffffff', pos: [-0.17, 0.46, -1.19], surf: [0.2, 0, 1.2] },
+    { geo: sph(0.028, 6, 4), color: '#ffffff', pos: [0.21, 0.46, -1.19], surf: [0.2, 0, 1.2] },
+    // ears
+    { geo: cone(0.15, 0.3), color: c.fur, pos: [-0.24, 0.74, -0.74], rot: [0, 0, 0.3], surf: FUR },
+    { geo: cone(0.15, 0.3), color: c.fur, pos: [0.24, 0.74, -0.74], rot: [0, 0, -0.3], surf: FUR },
+    { geo: cone(0.08, 0.18), color: c.ear, pos: [-0.235, 0.72, -0.8], rot: [0, 0, 0.3], surf: FUR },
+    { geo: cone(0.08, 0.18), color: c.ear, pos: [0.235, 0.72, -0.8], rot: [0, 0, -0.3], surf: FUR },
+    // whiskers
+    { geo: new THREE.BoxGeometry(0.34, 0.012, 0.012), color: '#ffffff', pos: [-0.3, 0.24, -1.14], rot: [0, 0.25, 0.12], surf: FUR },
+    { geo: new THREE.BoxGeometry(0.34, 0.012, 0.012), color: '#ffffff', pos: [0.3, 0.24, -1.14], rot: [0, -0.25, -0.12], surf: FUR },
+    // paddling front paws (just below / at the surface)
+    { geo: cap(0.09, 0.22), color: c.light, pos: [-0.36, -0.02, -0.72], rot: [1.3, 0, 0], limb: 3, pivot: 0.05, surf: FUR },
+    { geo: cap(0.09, 0.22), color: c.light, pos: [0.36, -0.02, -0.72], rot: [1.3, 0, 0], limb: 4, pivot: 0.05, surf: FUR },
+    // tail up behind
+    { geo: cap(0.08, 0.5), color: c.fur, pos: [0, 0.22, 1.1], rot: [-0.5, 0, 0], surf: FUR },
+    { geo: sph(0.1, 8, 6), color: coat === 'grey' || coat === 'orange' ? c.dark : c.fur, pos: [0, 0.52, 1.28], surf: FUR },
+  ];
+  if (coat === 'orange' || coat === 'grey') {
+    // tabby stripes on the forehead and back
+    for (const x of [-0.1, 0, 0.1]) {
+      parts.push({ geo: new THREE.BoxGeometry(0.035, 0.02, 0.2), color: c.dark, pos: [x, 0.77, -0.86], rot: [0.5, 0, 0], surf: FUR });
+    }
+    for (const z of [-0.1, 0.25, 0.6]) {
+      parts.push({ geo: new THREE.BoxGeometry(0.8, 0.03, 0.08), color: c.dark, pos: [0, 0.14, z], surf: FUR });
+    }
+  }
+  if (coat === 'tuxedo') {
+    parts.push({ geo: sph(0.2), color: c.light, pos: [0, 0.08, -1.0], scale: [1.1, 0.8, 0.6], surf: FUR });
+  }
+  if (coat === 'calico') {
+    parts.push(
+      { geo: sph(0.22), color: '#e0812e', pos: [-0.25, 0.55, -0.7], scale: [1, 0.7, 1], surf: FUR },
+      { geo: sph(0.25), color: '#2b2b33', pos: [0.22, 0.12, 0.3], scale: [1, 0.4, 1.2], surf: FUR },
+      { geo: sph(0.22), color: '#e0812e', pos: [-0.2, 0.1, 0.65], scale: [1, 0.4, 1.1], surf: FUR },
+    );
+  }
+  return bake(parts);
+}
+
+/** A striped swim ring (inflatable tube) for some of the cats. */
+export function swimRingGeometry(): THREE.BufferGeometry {
+  const parts: Part[] = [];
+  const n = 8;
+  for (let i = 0; i < n; i++) {
+    parts.push({
+      geo: new THREE.TorusGeometry(0.85, 0.24, 10, 8, (Math.PI * 2) / n + 0.01),
+      color: i % 2 ? '#ffffff' : '#ff4f86',
+      rot: [Math.PI / 2, 0, (i / n) * Math.PI * 2],
+      surf: [0.25, 0, 0],
+    });
+  }
+  return bake(parts);
+}

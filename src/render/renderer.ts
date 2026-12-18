@@ -6,6 +6,7 @@ import type { SimEvent } from '../sim/types';
 import { EnemiesView } from './enemies';
 import { HazardView } from './hazards';
 import { Environment } from './environment';
+import { SwimmingCats } from './cats';
 import { Particles } from './particles';
 import { PostFX } from './post';
 import { CRATE_STYLES, PropsView } from './props';
@@ -40,6 +41,7 @@ export class GameRenderer {
   readonly enemies: EnemiesView;
   readonly props = new PropsView();
   readonly hazards = new HazardView();
+  readonly cats = new SwimmingCats();
   readonly sparks = new Particles(2500, true, 0.25, 1.7);
   readonly debris = new Particles(4000, false, 0.55, 1);
   private readonly post: PostFX;
@@ -75,7 +77,7 @@ export class GameRenderer {
     this.env = new Environment(this.scene, this.renderer);
     this.units = new UnitsView(this.scene);
     this.enemies = new EnemiesView(this.scene);
-    this.scene.add(this.props.group, this.hazards.group, this.sparks.points, this.debris.points, this.muzzleLight, this.blastLight);
+    this.scene.add(this.props.group, this.hazards.group, this.cats.group, this.sparks.points, this.debris.points, this.muzzleLight, this.blastLight);
     this.post = new PostFX(this.renderer, this.scene, this.camera, 4);
     this.setQuality(this.quality);
   }
@@ -84,6 +86,7 @@ export class GameRenderer {
     this.env.build(sim.level.length);
     this.props.build(sim);
     this.hazards.clear();
+    this.cats.reset(sim.cz);
     this.sparks.clear();
     this.debris.clear();
     this.camX = sim.cx;
@@ -140,6 +143,7 @@ export class GameRenderer {
     }
     this.enemies.setQuality(this.quality);
     this.units.setQuality(this.quality);
+    this.cats.setQuality(this.quality);
     // high: MSAA x4 + bloom; medium: bloom without MSAA; low: direct render, no post-processing
     this.post.setSamples(this.quality === 2 ? 4 : 0);
     this.resize();
@@ -329,6 +333,7 @@ export class GameRenderer {
     } else this.blastLight.intensity = 0;
     this.props.update(sim, dt, time);
     this.hazards.update(sim, time);
+    this.cats.update(sim.cz, time, dt);
     this.units.update(sim, time);
     this.enemies.update(sim, time);
     this.sparks.update(dt);
