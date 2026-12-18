@@ -277,3 +277,106 @@ export function bossGeometry(detail = 2): THREE.BufferGeometry {
     { geo: sph(0.3, 10, 8), color: '#5ff3ff', pos: [1.0, 1.05, -2.0], surf: GLOW },
   ]);
 }
+
+/** Charger: a hunched, armored bull-horned brute built for ramming (scaled up by its view). */
+export function chargerGeometry(detail = 2): THREE.BufferGeometry {
+  const { sph, cap, cone, box, dot } = kit(detail);
+  return bake([
+    { geo: cap(0.18, 0.34), color: '#3b1d12', pos: [-0.34, 0.32, 0.05], limb: LEG_L, pivot: 0.62, surf: SKIN },
+    { geo: cap(0.18, 0.34), color: '#3b1d12', pos: [0.34, 0.32, 0.05], limb: LEG_R, pivot: 0.62, surf: SKIN },
+    { geo: box(0.3, 0.16, 0.36), color: '#20120c', pos: [-0.34, 0.08, -0.04], limb: LEG_L, pivot: 0.62, surf: HORN },
+    { geo: box(0.3, 0.16, 0.36), color: '#20120c', pos: [0.34, 0.08, -0.04], limb: LEG_R, pivot: 0.62, surf: HORN },
+    // hunched body leaning forward
+    { geo: sph(0.82), color: '#9a3f1c', pos: [0, 1.2, 0.08], rot: [0.35, 0, 0], scale: [1.1, 0.9, 1.0], surf: SKIN },
+    { geo: sph(0.5), color: '#d9824e', pos: [0, 1.0, -0.5], scale: [1, 0.85, 0.5], surf: SKIN },
+    // armor plates on the back and shoulders
+    { geo: box(1.3, 0.16, 0.9), color: '#5b6577', pos: [0, 1.85, 0.25], rot: [0.45, 0, 0], surf: ARMOR },
+    { geo: sph(0.36), color: '#6f7a8e', pos: [-0.78, 1.55, -0.05], scale: [1, 0.7, 1], surf: ARMOR },
+    { geo: sph(0.36), color: '#6f7a8e', pos: [0.78, 1.55, -0.05], scale: [1, 0.7, 1], surf: ARMOR },
+    // low head with iron face plate and huge forward horns
+    { geo: sph(0.4), color: '#7a2f14', pos: [0, 1.55, -0.72], scale: [1, 0.9, 1.1], surf: SKIN },
+    { geo: box(0.5, 0.3, 0.12), color: '#8d97aa', pos: [0, 1.62, -1.08], surf: ARMOR },
+    { geo: cone(0.13, 0.95), color: '#fff2d6', pos: [-0.42, 1.78, -1.05], rot: [-1.2, 0, 0.55], surf: HORN },
+    { geo: cone(0.13, 0.95), color: '#fff2d6', pos: [0.42, 1.78, -1.05], rot: [-1.2, 0, -0.55], surf: HORN },
+    { geo: dot(0.07), color: '#ff9b3d', pos: [-0.15, 1.5, -1.1], surf: GLOW },
+    { geo: dot(0.07), color: '#ff9b3d', pos: [0.15, 1.5, -1.1], surf: GLOW },
+    { geo: new THREE.TorusGeometry(0.1, 0.025, 6, 12), color: '#ffd34d', pos: [0, 1.3, -1.12], surf: METAL },
+    // arms braced forward
+    { geo: cap(0.16, 0.5), color: '#7a2f14', pos: [-0.9, 1.0, -0.45], rot: [0.9, 0, 0.2], limb: ARM_L, pivot: 1.4, surf: SKIN },
+    { geo: cap(0.16, 0.5), color: '#7a2f14', pos: [0.9, 1.0, -0.45], rot: [0.9, 0, -0.2], limb: ARM_R, pivot: 1.4, surf: SKIN },
+  ]);
+}
+
+/** Bomber: a pot-bellied green ogre with a bandolier of bombs and one raised to throw. */
+export function bomberGeometry(detail = 2): THREE.BufferGeometry {
+  const { sph, cap, cyl, box, dot } = kit(detail);
+  const bombs: Part[] = [];
+  for (let i = 0; i < 5; i++) {
+    const a = -0.9 + i * 0.45;
+    bombs.push(
+      { geo: sph(0.14), color: '#1e2128', pos: [Math.sin(a) * 0.86, 1.05 + i * 0.13, -Math.cos(a) * 0.62], surf: METAL },
+      { geo: dot(0.04), color: '#ffb02e', pos: [Math.sin(a) * 0.9, 1.2 + i * 0.13, -Math.cos(a) * 0.66], surf: GLOW },
+    );
+  }
+  return bake([
+    { geo: cap(0.2, 0.3), color: '#2e4a17', pos: [-0.36, 0.3, 0], limb: LEG_L, pivot: 0.6, surf: SKIN },
+    { geo: cap(0.2, 0.3), color: '#2e4a17', pos: [0.36, 0.3, 0], limb: LEG_R, pivot: 0.6, surf: SKIN },
+    { geo: sph(0.92), color: '#5e8f2c', pos: [0, 1.15, 0], scale: [1.08, 1, 0.95], surf: SKIN },
+    { geo: sph(0.62), color: '#b7d67c', pos: [0, 0.98, -0.42], scale: [1, 0.95, 0.6], surf: SKIN },
+    { geo: new THREE.TorusGeometry(0.88, 0.07, 6, 24), color: '#5a3b1e', pos: [0, 1.25, 0], rot: [Math.PI / 2 - 0.35, 0, 0.5], surf: PAINT },
+    ...bombs,
+    // small head, goggles and a mohawk
+    { geo: sph(0.34), color: '#6b9e33', pos: [0, 2.0, -0.2], surf: SKIN },
+    { geo: box(0.5, 0.12, 0.1), color: '#2a2a2a', pos: [0, 2.05, -0.48], surf: PAINT },
+    { geo: dot(0.08), color: '#9bff5c', pos: [-0.12, 2.05, -0.54], surf: GLOW },
+    { geo: dot(0.08), color: '#9bff5c', pos: [0.12, 2.05, -0.54], surf: GLOW },
+    { geo: box(0.08, 0.26, 0.5), color: '#ff5d2a', pos: [0, 2.33, -0.15], surf: SKIN },
+    // left arm hangs, right arm raises a bomb
+    { geo: cap(0.15, 0.5), color: '#4f7a22', pos: [-1.0, 1.05, -0.1], rot: [0.2, 0, 0.3], limb: ARM_L, pivot: 1.5, surf: SKIN },
+    { geo: cap(0.15, 0.55), color: '#4f7a22', pos: [0.95, 1.85, -0.05], rot: [-0.3, 0, -0.35], surf: SKIN },
+    { geo: sph(0.3), color: '#1e2128', pos: [1.15, 2.4, -0.1], surf: METAL },
+    { geo: cyl(0.03, 0.03, 0.2, 6), color: '#c8a26b', pos: [1.15, 2.75, -0.1], surf: PAINT },
+    { geo: dot(0.07), color: '#ffcf4a', pos: [1.15, 2.86, -0.1], surf: GLOW },
+  ]);
+}
+
+/** Hive queen: an upright insectoid with a swollen brood sac, crest and glowing wings. */
+export function queenGeometry(detail = 2): THREE.BufferGeometry {
+  const { sph, cap, cone, dot } = kit(detail);
+  const crest: Part[] = [-0.3, -0.15, 0, 0.15, 0.3].map((x, i) => ({
+    geo: cone(0.06, 0.5 - Math.abs(x) * 0.6),
+    color: '#ffe9ff',
+    pos: [x, 2.55 - Math.abs(x) * 0.4, 0.05 + i * 0.0] as V3,
+    rot: [0.25, 0, -x * 1.2] as V3,
+    surf: GLOW,
+  }));
+  const wing = (s: number): Part => ({
+    geo: sph(0.6),
+    color: '#e7b8ff',
+    pos: [s * 0.95, 1.85, 0.55],
+    rot: [0.3, s * 0.5, s * 0.9],
+    scale: [0.25, 1.4, 0.06],
+    surf: [0.3, 0, 0.9],
+  });
+  return bake([
+    { geo: cap(0.12, 0.5), color: '#4a1d5c', pos: [-0.3, 0.36, 0.1], limb: LEG_L, pivot: 0.75, surf: SKIN },
+    { geo: cap(0.12, 0.5), color: '#4a1d5c', pos: [0.3, 0.36, 0.1], limb: LEG_R, pivot: 0.75, surf: SKIN },
+    // brood sac behind, segmented thorax, slim upper body
+    { geo: sph(0.85), color: '#b0479f', pos: [0, 0.95, 0.9], scale: [0.95, 0.8, 1.15], surf: SKIN },
+    { geo: sph(0.55), color: '#e58ad6', pos: [0, 0.95, 1.35], scale: [0.7, 0.55, 0.6], surf: [0.4, 0, 0.5] },
+    { geo: sph(0.55), color: '#7d2a83', pos: [0, 1.25, 0], scale: [0.9, 1.1, 0.8], surf: SKIN },
+    { geo: sph(0.45), color: '#c15fc0', pos: [0, 1.75, -0.08], scale: [0.85, 1, 0.75], surf: SKIN },
+    wing(-1),
+    wing(1),
+    // head
+    { geo: sph(0.32), color: '#8f3596', pos: [0, 2.25, -0.18], scale: [1, 1.1, 1], surf: SKIN },
+    { geo: dot(0.09), color: '#ff5ce1', pos: [-0.13, 2.28, -0.45], surf: GLOW },
+    { geo: dot(0.09), color: '#ff5ce1', pos: [0.13, 2.28, -0.45], surf: GLOW },
+    ...crest,
+    // two pairs of arms
+    { geo: cap(0.08, 0.6), color: '#5c2370', pos: [-0.62, 1.6, -0.2], rot: [0.6, 0, 0.6], limb: ARM_L, pivot: 1.8, surf: SKIN },
+    { geo: cap(0.08, 0.6), color: '#5c2370', pos: [0.62, 1.6, -0.2], rot: [0.6, 0, -0.6], limb: ARM_R, pivot: 1.8, surf: SKIN },
+    { geo: cap(0.07, 0.5), color: '#5c2370', pos: [-0.55, 1.15, -0.3], rot: [1.0, 0, 0.4], limb: ARM_R, pivot: 1.3, surf: SKIN },
+    { geo: cap(0.07, 0.5), color: '#5c2370', pos: [0.55, 1.15, -0.3], rot: [1.0, 0, -0.4], limb: ARM_L, pivot: 1.3, surf: SKIN },
+  ]);
+}

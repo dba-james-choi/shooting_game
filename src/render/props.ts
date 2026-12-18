@@ -310,6 +310,12 @@ export class PropsView {
       }
       v.update(g, dt, time);
     }
+    // royal guards appear mid-fight
+    for (let i = this.brutes.length; i < sim.brutes.length; i++) {
+      const v = new BruteView(sim.brutes[i]);
+      this.brutes.push(v);
+      this.group.add(v.root);
+    }
     for (let i = 0; i < this.brutes.length; i++) {
       const b = sim.brutes[i];
       const v = this.brutes[i];

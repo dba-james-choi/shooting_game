@@ -1,7 +1,7 @@
 import { clamp } from '../core/math';
 import { Rng, hashInt } from '../core/rng';
 import { BASE_FIRE_RATE, CAGE_X, CRATE_HW, CRATE_X, ENEMY_KINDS, LANE_HALF, MAX_ENEMIES, MAX_SOLDIERS } from './constants';
-import type { CrateKind, GateSideDef, LevelDef, PackDef } from './types';
+import type { BossDef, BossKind, CrateKind, GateSideDef, LevelDef, PackDef } from './types';
 import { damageMul, expectedUpgrades, rateMul, startSoldiers } from './upgrades';
 
 type Beat = 'crates' | 'gate' | 'pack' | 'cage' | 'brute' | 'barrels';
@@ -389,8 +389,17 @@ function bruteBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
 }
 
 /** Boss arena: a giant that spawns minion waves; a crate column on each side to keep growing. */
+/** Boss rotation: every 5th level brings the next archetype, then the cycle repeats. */
+export const BOSS_ORDER: readonly BossKind[] = ['warlord', 'charger', 'bomber', 'queen', 'twin'];
+
+export function bossKindFor(index: number): BossKind {
+  const n = Math.max(1, Math.floor(index / 5));
+  return BOSS_ORDER[(n - 1) % BOSS_ORDER.length];
+}
+
 function bossBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const { D } = ctx;
+  const kind = bossKindFor(lvl.index);
   // Bosses are sized for a player whose upgrades lag the expectation a little: players spend unevenly
   // across stats, and a boss that only a perfectly upgraded squad can beat becomes a wall.
   const lag = Math.max(0, ctx.u - 2);
@@ -400,13 +409,44 @@ function bossBeat(lvl: LevelDef, z: number, ctx: Ctx): number {
   const fight = 9 + 0.15 * D.d;
   const minions = Math.max(12, Math.round(ctx.squad * 0.25));
   const minionHp = Math.max(1, Math.round(enemyHp(ctx, 8, 0.42 + 0.012 * D.d) * 10) / 10);
-  lvl.brutes.push({
-    x: 0,
-    z: z + ENGAGE + 6,
-    hp: Math.round(dps * fight),
-    trigger: z,
-    boss: { minions, minionHp, every: Math.max(5, 6.5 - 0.07 * D.d), speed: D.speed },
-  });
+  const hp = dps * fight;
+  const every = Math.max(5, 6.5 - 0.07 * D.d);
+  const base: BossDef = { kind, minions, minionHp, every, speed: D.speed };
+  const bz = z + ENGAGE + 6;
+  // each archetype trades raw hp / minions for its own threat
+  if (kind === 'warlord') {
+    lvl.brutes.push({ x: 0, z: bz, hp: Math.round(hp), trigger: z, boss: base });
+  } else if (kind === 'charger') {
+    const ability = Math.max(3.4, 4.8 - 0.03 * D.d);
+    lvl.brutes.push({ x: 0, z: bz, hp: Math.round(hp * 0.95), trigger: z, boss: { ...base, every: every * 1.3, ability } });
+  } else if (kind === 'bomber') {
+    const ability = Math.max(3.2, 4.4 - 0.03 * D.d);
+    const bombs = D.d >= 20 ? 3 : 2;
+    lvl.brutes.push({
+      x: 0,
+      z: bz,
+      hp: Math.round(hp * 0.85),
+      trigger: z,
+      boss: { ...base, minions: Math.max(10, Math.round(minions * 0.7)), ability, bombs },
+    });
+  } else if (kind === 'queen') {
+    lvl.brutes.push({
+      x: 0,
+      z: bz,
+      hp: Math.round(hp * 0.75),
+      trigger: z,
+      boss: {
+        ...base,
+        minions: Math.max(8, Math.round(minions * 0.6)),
+        every: Math.max(2.8, every * 0.5),
+        runners: 0.6,
+        guardHp: Math.round(hp * 0.08),
+      },
+    });
+  } else {
+    const twin: BossDef = { ...base, minions: Math.max(8, Math.round(minions * 0.55)) };
+    for (const s of [-1, 1]) lvl.brutes.push({ x: s * 2.2, z: bz + (s > 0 ? 1.5 : 0), hp: Math.round(hp * 0.58), trigger: z, boss: twin });
+  }
   for (const s of [-1, 1]) sideCrates(lvl, ctx, s, z + 2, 6);
   return z + ENGAGE + 22;
 }

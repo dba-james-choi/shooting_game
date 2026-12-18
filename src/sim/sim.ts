@@ -5,6 +5,8 @@ import {
   BARREL_HP,
   BARREL_R,
   BEHIND_CULL,
+  BOMB_FLIGHT,
+  BOMB_R,
   BOSS_COINS,
   BOSS_R,
   BOSS_REACH,
@@ -15,6 +17,9 @@ import {
   BRUTE_REACH,
   BRUTE_SMASH_R,
   BRUTE_SPEED,
+  CHARGE_AIM,
+  CHARGE_MAX,
+  CHARGE_SPEED,
   BULLET_BUDGET,
   BULLET_R,
   BULLET_RANGE,
@@ -43,6 +48,8 @@ import { formationShape, UNIT_OFFSETS, type FormationShape } from './formation';
 import { pushOutOfBox, segAabb, segCircle } from './geom';
 import type {
   BossDef,
+  BossKind,
+  BruteDef,
   CrateKind,
   EnemyKind,
   GateKind,
@@ -98,7 +105,28 @@ export interface Group {
   alive: number;
 }
 
-export type BruteState = 'idle' | 'walk' | 'windup' | 'recover' | 'dead';
+export type BruteState = 'idle' | 'walk' | 'windup' | 'recover' | 'aim' | 'charge' | 'throw' | 'dead';
+
+/** A telegraphed area attack: a charge lane or a bomb's landing spot. */
+export interface Hazard {
+  kind: 'line' | 'bomb';
+  /** Owner brute id. */
+  owner: number;
+  /** Bomb: landing point. Line: start point. */
+  x: number;
+  z: number;
+  /** Line end point. */
+  x2: number;
+  z2: number;
+  /** Bomb origin (for the projectile arc). */
+  ox: number;
+  oz: number;
+  /** Bomb radius / line half-width. */
+  r: number;
+  /** Seconds until impact (line: until the charge starts; 0 while charging). */
+  t: number;
+  total: number;
+}
 
 export interface Brute {
   id: number;
@@ -122,6 +150,17 @@ export interface Brute {
   boss: BossDef | null;
   /** Seconds until the next minion wave (boss only). */
   spawnT: number;
+  /** Seconds until the next special attack (charger / bomber). */
+  abilityT: number;
+  /** Locked charge direction and remaining distance (charger). */
+  ax: number;
+  az: number;
+  travel: number;
+  /** Royal guards summoned so far (queen). */
+  phase: number;
+  /** Summoned by a queen (rendered as a royal guard). */
+  guard: boolean;
+  enraged: boolean;
 }
 
 export interface Barrel {
@@ -166,6 +205,47 @@ function makeSide(def: GateSideDef, x0: number, x1: number): GateSide {
  * Pure game simulation (no rendering, no DOM). Deterministic for a given level, config,
  * seed and input sequence, so it can be unit-tested and driven headlessly by a bot.
  */
+/** Body stats per boss archetype: radius, speed, reach, smash radius, windup. */
+const BOSS_BODY: Record<BossKind, [number, number, number, number, number]> = {
+  warlord: [BOSS_R, BOSS_SPEED, BOSS_REACH, BOSS_SMASH_R, 0.95],
+  charger: [1.8, 1.1, 2.2, 2.4, 0.8],
+  bomber: [1.9, 0.8, 2.4, 2.6, 0.95],
+  queen: [2.0, 0.75, 2.4, 2.8, 0.95],
+  twin: [1.55, 1.05, 2.0, 2.3, 0.85],
+};
+
+function makeBrute(id: number, b: BruteDef, guard = false): Brute {
+  const kind = b.boss ? (b.boss.kind ?? 'warlord') : null;
+  const body = kind ? BOSS_BODY[kind] : [BRUTE_R, BRUTE_SPEED, BRUTE_REACH, BRUTE_SMASH_R, 0.65];
+  return {
+    id,
+    x: b.x,
+    z: b.z,
+    hp: b.hp,
+    maxHp: b.hp,
+    state: 'idle',
+    t: 0,
+    hitT: 0,
+    trigger: b.trigger,
+    fx: 0,
+    fz: -1,
+    r: body[0],
+    speed: body[1],
+    reach: body[2],
+    smashR: body[3],
+    windup: body[4],
+    boss: b.boss ?? null,
+    spawnT: b.boss ? 1.5 : 0,
+    abilityT: kind === 'bomber' ? 2 : 2.6,
+    ax: 0,
+    az: -1,
+    travel: 0,
+    phase: 0,
+    guard,
+    enraged: false,
+  };
+}
+
 export class Sim {
   readonly level: LevelDef;
   readonly rng: Rng;
@@ -219,6 +299,8 @@ export class Sim {
   readonly crates: Crate[] = [];
   readonly gates: Gate[] = [];
   readonly brutes: Brute[] = [];
+  /** Telegraphed boss attacks in flight (charge lanes, bombs). */
+  readonly hazards: Hazard[] = [];
   readonly barrels: Barrel[] = [];
   readonly cages: Cage[] = [];
 
@@ -288,28 +370,7 @@ export class Sim {
         chosen: -1,
       }),
     );
-    level.brutes.forEach((b, i) =>
-      this.brutes.push({
-        id: i,
-        x: b.x,
-        z: b.z,
-        hp: b.hp,
-        maxHp: b.hp,
-        state: 'idle',
-        t: 0,
-        hitT: 0,
-        trigger: b.trigger,
-        fx: 0,
-        fz: -1,
-        r: b.boss ? BOSS_R : BRUTE_R,
-        reach: b.boss ? BOSS_REACH : BRUTE_REACH,
-        smashR: b.boss ? BOSS_SMASH_R : BRUTE_SMASH_R,
-        speed: b.boss ? BOSS_SPEED : BRUTE_SPEED,
-        windup: b.boss ? 0.95 : 0.65,
-        boss: b.boss ?? null,
-        spawnT: b.boss ? 1.5 : 0,
-      }),
-    );
+    level.brutes.forEach((b) => this.brutes.push(makeBrute(this.brutes.length, b)));
     level.barrels.forEach((b, i) =>
       this.barrels.push({ id: i, x: b.x, z: b.z, hp: BARREL_HP, alive: true, hitT: 0, fuse: -1 }),
     );
@@ -559,8 +620,14 @@ export class Sim {
         if (dx * dx + dz * dz < r2) this.killEnemy(j, false, true);
       }
     }
+    this.hazards.length = 0;
     for (const b of this.brutes) {
       if (b.state === 'dead' || b.state === 'idle') continue;
+      if (b.state === 'aim' || b.state === 'charge' || b.state === 'throw') {
+        b.state = 'recover';
+        b.t = 1.5;
+        b.abilityT = Math.max(b.abilityT, 2.5);
+      }
       if (Math.hypot(b.x - this.cx, b.z - this.cz) < REVIVE_CLEAR_R + b.r) {
         b.z = Math.max(b.z, this.cz + REVIVE_CLEAR_R + b.r);
         b.state = 'recover';
@@ -846,7 +913,9 @@ export class Sim {
   // ---------------------------------------------------------------- brutes
 
   private updateBrutes(dt: number): void {
-    for (const b of this.brutes) {
+    // iterate by index: a queen may append royal guards while we loop
+    for (let bi = 0; bi < this.brutes.length; bi++) {
+      const b = this.brutes[bi];
       if (b.hitT > 0) b.hitT -= dt;
       if (b.state === 'dead' || b.state === 'idle') continue;
       // nearest soldier
@@ -864,23 +933,35 @@ export class Sim {
         }
       }
       const dist = Math.sqrt(best) - b.r;
-      const dx = bx - b.x;
-      const dz = bz - b.z;
-      const dl = Math.hypot(dx, dz) || 1;
-      b.fx = dx / dl;
-      b.fz = dz / dl;
+      if (b.state !== 'aim' && b.state !== 'charge') {
+        const dx = bx - b.x;
+        const dz = bz - b.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        b.fx = dx / dl;
+        b.fz = dz / dl;
+      }
+      const kind = b.boss ? (b.boss.kind ?? 'warlord') : null;
       if (b.boss) {
         b.spawnT -= dt;
         if (b.spawnT <= 0) {
           b.spawnT = b.boss.every;
           this.spawnMinions(b, b.boss);
         }
+        b.abilityT -= dt;
+        if (kind === 'queen') this.summonGuards(b);
       }
       if (b.state === 'walk') {
+        const centerDist = Math.hypot(this.cx - b.x, this.cz - b.z) - b.r;
         if (this.count > 0 && dist < b.reach) {
           b.state = 'windup';
           b.t = b.windup;
-        } else {
+        } else if (kind === 'charger' && b.abilityT <= 0 && this.count > 0 && dist > 3 && dist < CHARGE_MAX - 4) {
+          this.startCharge(b, dist);
+        } else if (kind === 'bomber' && b.abilityT <= 0 && this.count > 0 && centerDist < 30) {
+          b.state = 'throw';
+          b.t = 0.55;
+        } else if (kind !== 'bomber' || centerDist > 12) {
+          // the bomber keeps its distance and lets its bombs do the work
           b.x = clamp(b.x + b.fx * b.speed * dt, -LANE_HALF + b.r, LANE_HALF - b.r);
           b.z += b.fz * b.speed * dt;
         }
@@ -891,17 +972,37 @@ export class Sim {
           const off = b.r + b.reach * 0.6;
           const hx = b.x + b.fx * off;
           const hz = b.z + b.fz * off;
-          const dead = this.deadSoldiers;
-          dead.length = 0;
-          for (let i = 0; i < this.count; i++) {
-            const ddx = this.sx[i] - hx;
-            const ddz = this.sz[i] - hz;
-            if (ddx * ddx + ddz * ddz < b.smashR * b.smashR) dead.push(i);
-          }
-          if (dead.length) this.removeDead(dead);
-          this.emit('bruteSmash', hx, hz, dead.length, b.id, '');
+          const n = this.killSoldiersIn(hx, hz, b.smashR);
+          this.emit('bruteSmash', hx, hz, n, b.id, '');
           b.state = 'recover';
           b.t = 0.85;
+        }
+      } else if (b.state === 'aim') {
+        b.t -= dt;
+        const h = this.hazardOf(b.id, 'line');
+        if (h) h.t = Math.max(0, b.t);
+        if (b.t <= 0) b.state = 'charge';
+      } else if (b.state === 'charge') {
+        const step = Math.min(b.travel, CHARGE_SPEED * dt);
+        b.x += b.ax * step;
+        b.z += b.az * step;
+        b.travel -= step;
+        const hitWall = Math.abs(b.x) > LANE_HALF - b.r;
+        b.x = clamp(b.x, -LANE_HALF + b.r, LANE_HALF - b.r);
+        this.killSoldiersIn(b.x, b.z, b.r + 0.35);
+        if (b.travel <= 0 || hitWall) {
+          this.removeHazards(b.id);
+          this.emit('bruteSmash', b.x, b.z, 0, b.id, 'charge');
+          b.state = 'recover';
+          b.t = 1.3;
+          b.abilityT = b.boss?.ability ?? 4.5;
+        }
+      } else if (b.state === 'throw') {
+        b.t -= dt;
+        if (b.t <= 0) {
+          this.throwBombs(b);
+          b.state = 'walk';
+          b.abilityT = b.boss?.ability ?? 4.2;
         }
       } else if (b.state === 'recover') {
         b.t -= dt;
@@ -909,6 +1010,122 @@ export class Sim {
       }
       if (!b.boss && b.z < this.cz - BEHIND_CULL) b.state = 'dead';
     }
+    this.updateHazards(dt);
+  }
+
+  /** Kills every soldier within radius r of (x, z); returns how many died. */
+  private killSoldiersIn(x: number, z: number, r: number): number {
+    const dead = this.deadSoldiers;
+    dead.length = 0;
+    for (let i = 0; i < this.count; i++) {
+      const dx = this.sx[i] - x;
+      const dz = this.sz[i] - z;
+      if (dx * dx + dz * dz < r * r) dead.push(i);
+    }
+    const n = dead.length;
+    if (n) this.removeDead(dead);
+    return n;
+  }
+
+  private hazardOf(owner: number, kind: Hazard['kind']): Hazard | undefined {
+    return this.hazards.find((h) => h.owner === owner && h.kind === kind);
+  }
+
+  private removeHazards(owner: number): void {
+    for (let i = this.hazards.length - 1; i >= 0; i--) if (this.hazards[i].owner === owner) this.hazards.splice(i, 1);
+  }
+
+  /**
+   * Charger: locks onto the squad's center and marks the lane it will run down. The charge slams
+   * a couple of meters into the front ranks and stops there (it never ends up behind the squad).
+   */
+  private startCharge(b: Brute, frontDist: number): void {
+    const dx = this.cx - b.x;
+    const dz = this.cz - b.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    b.ax = dx / dl;
+    b.az = dz / dl;
+    b.fx = b.ax;
+    b.fz = b.az;
+    b.travel = Math.min(CHARGE_MAX, frontDist + 2.2);
+    b.state = 'aim';
+    b.t = CHARGE_AIM;
+    this.hazards.push({
+      kind: 'line',
+      owner: b.id,
+      x: b.x,
+      z: b.z,
+      x2: b.x + b.ax * (b.travel + b.r),
+      z2: b.z + b.az * (b.travel + b.r),
+      ox: b.x,
+      oz: b.z,
+      r: b.r + 0.35,
+      t: CHARGE_AIM,
+      total: CHARGE_AIM,
+    });
+    this.emit('bossCharge', b.x, b.z, b.travel, b.id, '');
+  }
+
+  /**
+   * Bomber: one bomb on the squad's center and one to a random side, leaving the other side
+   * safe; deeper levels add a third bomb in line with the squad.
+   */
+  private throwBombs(b: Brute): void {
+    const n = b.boss?.bombs ?? 2;
+    const side = this.rng.chance(0.5) ? 1 : -1;
+    const lim = LANE_HALF - 0.5;
+    const targets: [number, number][] = [
+      [this.cx + (this.rng.next() - 0.5) * 0.8, this.cz + (this.rng.next() - 0.5) * 1.2],
+      [this.cx + side * (4.4 + this.rng.next() * 0.6), this.cz + (this.rng.next() - 0.5) * 2],
+      [this.cx + (this.rng.next() - 0.5) * 0.8, this.cz + side * 3.6],
+    ];
+    for (let k = 0; k < Math.min(n, targets.length); k++) {
+      const [tx, tz] = targets[k];
+      this.hazards.push({
+        kind: 'bomb',
+        owner: b.id,
+        x: clamp(tx, -lim, lim),
+        z: tz,
+        x2: 0,
+        z2: 0,
+        ox: b.x + b.fx * b.r * 0.6,
+        oz: b.z + b.fz * b.r * 0.6,
+        r: BOMB_R,
+        t: BOMB_FLIGHT + k * 0.12,
+        total: BOMB_FLIGHT + k * 0.12,
+      });
+    }
+    this.emit('bombThrow', b.x, b.z, n, b.id, '');
+  }
+
+  private updateHazards(dt: number): void {
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      if (h.kind !== 'bomb') continue;
+      h.t -= dt;
+      if (h.t > 0) continue;
+      const n = this.killSoldiersIn(h.x, h.z, h.r);
+      this.emit('bombHit', h.x, h.z, h.r, h.owner, String(n));
+      this.hazards.splice(i, 1);
+    }
+  }
+
+  /** Queen: two royal guards join her at 60% and again at 30% hp. */
+  private summonGuards(b: Brute): void {
+    const thresholds = [0.6, 0.3];
+    if (b.phase >= thresholds.length || b.hp / b.maxHp > thresholds[b.phase]) return;
+    b.phase++;
+    const hp = b.boss?.guardHp ?? Math.max(10, b.maxHp * 0.08);
+    for (const s of [-1, 1]) {
+      const g = makeBrute(
+        this.brutes.length,
+        { x: clamp(b.x + s * (b.r + 1.4), -LANE_HALF + BRUTE_R, LANE_HALF - BRUTE_R), z: b.z - 0.8, hp, trigger: 0 },
+        true,
+      );
+      g.state = 'walk';
+      this.brutes.push(g);
+    }
+    this.emit('guardSummon', b.x, b.z, 2, b.id, '');
   }
 
   /**
@@ -950,7 +1167,7 @@ export class Sim {
     const g: Group = { trigger: 0, z0: b.z - b.r - 4, z1: b.z, start: this.eCount, end: this.eCount + n, active: true, alive: n };
     for (let k = 0; k < n; k++) {
       const j = this.eCount++;
-      const kind: EnemyKind = this.rng.chance(0.3) ? 2 : 0;
+      const kind: EnemyKind = this.rng.chance(def.runners ?? 0.3) ? 2 : 0;
       const kr = ENEMY_KINDS[kind];
       this.ex[j] = clamp(b.x + (this.rng.next() - 0.5) * 6, -LANE_HALF + kr.r, LANE_HALF - kr.r);
       this.ez[j] = b.z - b.r - 0.6 - this.rng.next() * 3.5;
@@ -975,14 +1192,31 @@ export class Sim {
     if (b.hp > 0) return;
     b.state = 'dead';
     this.stats.kills++;
+    this.removeHazards(b.id);
     if (b.boss) {
-      this.stats.coins += BOSS_COINS;
-      this.emit('bossDie', b.x, b.z, BOSS_COINS, b.id, '');
+      const sibling = this.brutes.find((o) => o !== b && o.boss && o.state !== 'dead');
+      const coins = b.boss.kind === 'twin' ? Math.round(BOSS_COINS * 0.6) : BOSS_COINS;
+      this.stats.coins += coins;
+      if (sibling) {
+        // a twin fell: the other one goes berserk
+        this.emit('bruteDie', b.x, b.z, coins, b.id, 'twin');
+        if (!sibling.enraged) {
+          sibling.enraged = true;
+          sibling.speed *= 1.35;
+          sibling.windup *= 0.8;
+          if (sibling.boss) sibling.boss = { ...sibling.boss, every: sibling.boss.every * 0.7 };
+          this.emit('bossEnrage', sibling.x, sibling.z, 0, sibling.id, '');
+        }
+        return;
+      }
+      this.emit('bossDie', b.x, b.z, coins, b.id, '');
       // the swarm breaks when its master falls
       for (const g of this.groups) {
         if (!g.active || g.alive === 0) continue;
         for (let j = g.start; j < g.end; j++) if (this.estate[j] === 1) this.killEnemy(j, true);
       }
+      // ...and so do its royal guards
+      for (const o of this.brutes) if (o.guard && o.state !== 'dead') o.state = 'dead';
     } else {
       this.stats.coins += BRUTE_COINS;
       this.emit('bruteDie', b.x, b.z, BRUTE_COINS, b.id, '');
@@ -1347,6 +1581,7 @@ export class Sim {
   private checkEnd(): void {
     if (this.count <= 0) {
       this.state = 'lost';
+      this.hazards.length = 0; // pending charges / bombs fizzle
       this.emit('lose', this.cx, this.cz, 0, -1, '');
     } else if (this.cz >= this.level.length && !this.brutes.some((b) => b.boss && b.state !== 'dead')) {
       this.state = 'won';

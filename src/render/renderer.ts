@@ -4,6 +4,7 @@ import { LANE_HALF } from '../sim/constants';
 import type { Sim } from '../sim/sim';
 import type { SimEvent } from '../sim/types';
 import { EnemiesView } from './enemies';
+import { HazardView } from './hazards';
 import { Environment } from './environment';
 import { Particles } from './particles';
 import { PostFX } from './post';
@@ -38,6 +39,7 @@ export class GameRenderer {
   readonly units: UnitsView;
   readonly enemies: EnemiesView;
   readonly props = new PropsView();
+  readonly hazards = new HazardView();
   readonly sparks = new Particles(2500, true, 0.25, 1.7);
   readonly debris = new Particles(4000, false, 0.55, 1);
   private readonly post: PostFX;
@@ -73,7 +75,7 @@ export class GameRenderer {
     this.env = new Environment(this.scene, this.renderer);
     this.units = new UnitsView(this.scene);
     this.enemies = new EnemiesView(this.scene);
-    this.scene.add(this.props.group, this.sparks.points, this.debris.points, this.muzzleLight, this.blastLight);
+    this.scene.add(this.props.group, this.hazards.group, this.sparks.points, this.debris.points, this.muzzleLight, this.blastLight);
     this.post = new PostFX(this.renderer, this.scene, this.camera, 4);
     this.setQuality(this.quality);
   }
@@ -81,6 +83,7 @@ export class GameRenderer {
   setSim(sim: Sim): void {
     this.env.build(sim.level.length);
     this.props.build(sim);
+    this.hazards.clear();
     this.sparks.clear();
     this.debris.clear();
     this.camX = sim.cx;
@@ -177,6 +180,22 @@ export class GameRenderer {
         case 'bossDie':
           this.explosion(e.x, e.z, 6);
           this.flash(e.x, e.z, 1.6);
+          break;
+        case 'bombHit':
+          this.explosion(e.x, e.z, e.value);
+          this.flash(e.x, e.z, 0.8);
+          break;
+        case 'bossCharge':
+          this.ring(e.x, e.z, C_DUST, 22, 5, 0.3);
+          this.shake(0.2);
+          break;
+        case 'guardSummon':
+          this.ring(e.x, e.z, this.color.set('#ffd98a'), 36, 9, 0.35, true);
+          this.burst(e.x, 1.5, e.z, this.color.set('#ff5ce1'), 30, 7, 0.22, true);
+          break;
+        case 'bossEnrage':
+          this.ring(e.x, e.z, this.color.set('#ff3b2f'), 40, 10, 0.4, true);
+          this.shake(0.4);
           break;
         case 'bruteDie':
           this.burst(e.x, 1.2, e.z, C_BRUTE, 40, 7, 0.3);
@@ -309,6 +328,7 @@ export class GameRenderer {
       this.blastLight.intensity = (this.blastT / (0.35 * k)) ** 2 * 90 * k;
     } else this.blastLight.intensity = 0;
     this.props.update(sim, dt, time);
+    this.hazards.update(sim, time);
     this.units.update(sim, time);
     this.enemies.update(sim, time);
     this.sparks.update(dt);

@@ -67,6 +67,13 @@ export const BOSS_SPEED = 0.95;
 export const BOSS_REACH = 2.4;
 export const BOSS_SMASH_R = 2.8;
 export const BOSS_COINS = 150;
+/** Charger: charge speed (m/s), telegraph time (s) and max distance (m). */
+export const CHARGE_SPEED = 15;
+export const CHARGE_AIM = 1.15;
+export const CHARGE_MAX = 24;
+/** Bomber: bomb flight time (s) and blast radius (m). */
+export const BOMB_FLIGHT = 1.45;
+export const BOMB_R = 1.8;
 
 /** Radius of the blast that clears the area around a revived squad. */
 export const REVIVE_CLEAR_R = 12;

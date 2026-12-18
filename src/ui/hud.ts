@@ -78,7 +78,7 @@ export class Hud {
         <div class="pill coins">${COIN}<b data-coins>0</b></div>
         <button class="icon-btn interactive" data-pause aria-label="일시정지">II</button>
       </div>
-      <div class="bossbar hidden" data-boss><span>BOSS</span><div class="track"><div class="fill"></div></div></div>
+      <div class="bossbar hidden" data-boss><span data-boss-name>BOSS</span><div class="track"><div class="fill"></div></div></div>
       <div class="squad-count" data-count>0</div>
       <div class="fx-layer"></div>
       <div class="banner hidden" data-banner></div>
@@ -184,9 +184,12 @@ export class Hud {
     el(this.start, '[data-start-coins]').textContent = fmt(n);
   }
 
-  setBoss(f: number | null): void {
+  setBoss(f: number | null, name = 'BOSS'): void {
     this.bossEl.classList.toggle('hidden', f === null);
-    if (f !== null) this.bossFill.style.width = `${Math.max(0, Math.min(1, f)) * 100}%`;
+    if (f === null) return;
+    this.bossFill.style.width = `${Math.max(0, Math.min(1, f)) * 100}%`;
+    const label = el(this.bossEl, '[data-boss-name]');
+    if (label.textContent !== name) label.textContent = name;
   }
 
   setMusicMuted(m: boolean): void {

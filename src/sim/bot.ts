@@ -12,10 +12,64 @@ function gateChoice(sim: Sim, g: Gate): number {
 }
 
 /**
+ * Lateral intervals the squad center must stay out of right now: charge lanes and bomb landing
+ * spots that will hit the squad's row soon. Each interval is widened by the formation's half-width.
+ */
+export function hazardIntervals(sim: Sim): [number, number][] {
+  const out: [number, number][] = [];
+  if (sim.hazards.length === 0) return out;
+  const half = Math.max(0.4, LANE_HALF - 0.2 - sim.maxCx()) + 0.35;
+  const cz = sim.cz;
+  for (const h of sim.hazards) {
+    if (h.kind === 'bomb') {
+      if (h.t > 1.6 || Math.abs(h.z - cz) > h.r + half) continue;
+      out.push([h.x - h.r - half, h.x + h.r + half]);
+    } else {
+      // x of the charge lane where it crosses the squad's row (clamped to the segment)
+      const dz = h.z2 - h.z;
+      const k = Math.abs(dz) < 1e-6 ? 0 : Math.max(0, Math.min(1, (cz - h.z) / dz));
+      const x = h.x + (h.x2 - h.x) * k;
+      out.push([x - h.r - half, x + h.r + half]);
+    }
+  }
+  return out;
+}
+
+/** Nearest x to `want` (within the squad's lateral limits) that lies outside every interval. */
+export function safeX(sim: Sim, want: number, bad: [number, number][]): number {
+  const lim = sim.maxCx();
+  const inside = (x: number) => bad.some(([a, b]) => x > a && x < b);
+  const w = Math.max(-lim, Math.min(lim, want));
+  if (!inside(w)) return w;
+  let bestX = w;
+  let bestD = Infinity;
+  for (const [a, b] of bad) {
+    for (const c of [a - 0.05, b + 0.05]) {
+      if (c < -lim || c > lim || inside(c)) continue;
+      const d = Math.abs(c - sim.cx) + Math.abs(c - w) * 0.25;
+      if (d < bestD) {
+        bestD = d;
+        bestX = c;
+      }
+    }
+  }
+  if (bestD < Infinity) return bestX;
+  // no fully safe spot: take the lane edge farthest from the hazards' middle
+  const mid = bad.reduce((s, [a, b]) => s + (a + b) / 2, 0) / bad.length;
+  return mid > 0 ? -lim : lim;
+}
+
+/**
  * Simple autopilot used for balance tests and the attract mode.
- * Returns the lateral position the squad should aim for.
+ * Returns the lateral position the squad should aim for, stepping out of telegraphed attacks.
  */
 export function botTarget(sim: Sim): number {
+  const want = baseTarget(sim);
+  const bad = hazardIntervals(sim);
+  return bad.length ? safeX(sim, want, bad) : want;
+}
+
+function baseTarget(sim: Sim): number {
   const cx = sim.cx;
   const cz = sim.cz;
 

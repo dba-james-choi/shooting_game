@@ -15,7 +15,16 @@ import { botTarget } from './sim/bot';
 import { LANE_HALF } from './sim/constants';
 import { generateLevel } from './sim/level';
 import { Sim } from './sim/sim';
-import type { SimEvent } from './sim/types';
+import type { BossKind, SimEvent } from './sim/types';
+
+/** Display names and the one-line tip shown when each boss first uses its special attack. */
+const BOSS_INFO: Record<BossKind, { name: string; tip: string }> = {
+  warlord: { name: '대군주', tip: '' },
+  charger: { name: '돌격 뿔소', tip: '붉은 길에서 옆으로 피하세요!' },
+  bomber: { name: '폭탄 오우거', tip: '붉은 원 밖으로 피하세요!' },
+  queen: { name: '무리의 여왕', tip: '근위병 소환!' },
+  twin: { name: '쌍둥이 거인', tip: '남은 쌍둥이가 분노했다!' },
+};
 import { GameRenderer } from './render/renderer';
 import { Hud, type ResultInfo } from './ui/hud';
 import { Input } from './ui/input';
@@ -48,6 +57,8 @@ export class Game {
   private resultDelay = -1;
   private pendingResult: boolean | null = null;
   private hintShown = false;
+  /** Boss intro / attack tips already shown this level. */
+  private bossNotes = new Set<string>();
   // continue-after-defeat state (once per level)
   private revived = false;
   private reviveDelay = -1;
@@ -207,6 +218,7 @@ export class Game {
     this.resultDelay = -1;
     this.pendingResult = null;
     this.revived = false;
+    this.bossNotes.clear();
     this.reviveDelay = -1;
     this.reviveTimer = -1;
     this.bankedStatCoins = 0;
@@ -224,7 +236,8 @@ export class Game {
     this.hud.hidePause();
     this.mode = 'playing';
     this.input.enabled = true;
-    this.hud.banner(this.sim.level.boss ? `LEVEL ${this.sim.level.index} · BOSS!` : `LEVEL ${this.sim.level.index}`);
+    const kind = this.bossKind();
+    this.hud.banner(kind ? `LEVEL ${this.sim.level.index} · BOSS: ${BOSS_INFO[kind].name}` : `LEVEL ${this.sim.level.index}`);
     if (!this.hintShown && this.sim.level.index === 1) {
       this.hintShown = true;
       this.hud.showHint(true);
@@ -522,6 +535,29 @@ export class Game {
         case 'bossSpawn':
           this.sfx.bossRoar();
           break;
+        case 'bossCharge':
+          this.sfx.bossRoar();
+          haptic(40);
+          this.bossNote('charger');
+          break;
+        case 'bombThrow':
+          this.sfx.smash();
+          this.bossNote('bomber');
+          break;
+        case 'bombHit':
+          this.sfx.explode();
+          haptic(40);
+          this.renderer.shake(0.45);
+          break;
+        case 'guardSummon':
+          this.sfx.bossRoar();
+          this.hud.banner(BOSS_INFO.queen.tip);
+          break;
+        case 'bossEnrage':
+          this.sfx.bossRoar();
+          this.renderer.shake(0.6);
+          this.hud.banner(BOSS_INFO.twin.tip);
+          break;
         case 'bossDie': {
           this.sfx.explode();
           this.sfx.win();
@@ -564,13 +600,38 @@ export class Game {
     if (this.mode === 'playing') {
       this.hud.setCoins(this.save.coins + Math.round((sim.stats.coins - this.bankedStatCoins) * 0.15));
     }
+    // one bar for all bosses (twins share it)
     let boss: number | null = null;
     if (this.mode === 'playing' || this.mode === 'paused') {
+      let hp = 0;
+      let max = 0;
+      let active = false;
       for (const b of sim.brutes) {
-        if (b.boss && b.state !== 'idle' && b.state !== 'dead') boss = b.hp / b.maxHp;
+        if (!b.boss) continue;
+        max += b.maxHp;
+        if (b.state !== 'dead') hp += Math.max(0, b.hp);
+        if (b.state !== 'idle' && b.state !== 'dead') active = true;
       }
+      if (active && max > 0) boss = hp / max;
     }
-    this.hud.setBoss(boss);
+    const kind = this.bossKind();
+    if (boss !== null && kind && !this.bossNotes.has('intro')) {
+      this.bossNotes.add('intro');
+      this.hud.banner(`${BOSS_INFO[kind].name} 등장!`);
+    }
+    this.hud.setBoss(boss, kind ? BOSS_INFO[kind].name : 'BOSS');
+  }
+
+  private bossKind(): BossKind | null {
+    const b = this.sim.brutes.find((x) => x.boss);
+    return b?.boss ? (b.boss.kind ?? 'warlord') : null;
+  }
+
+  /** Shows a boss's attack tip the first time it is used in a level. */
+  private bossNote(kind: BossKind): void {
+    if (this.bossNotes.has(kind)) return;
+    this.bossNotes.add(kind);
+    this.hud.banner(BOSS_INFO[kind].tip);
   }
 
   /** Drops render quality when frames are consistently slow (mobile GPUs). */

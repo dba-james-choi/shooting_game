@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BARREL_R, BRUTE_R, CAGE_HD, CAGE_HW } from '../sim/constants';
 import type { Barrel, Brute, Cage } from '../sim/sim';
 import { labelTexture } from './labels';
-import { bossGeometry, bruteGeometry, soldierGeometry } from './models';
+import { bomberGeometry, bossGeometry, bruteGeometry, chargerGeometry, queenGeometry, soldierGeometry } from './models';
 import { createUnitMaterial } from './unitMaterial';
 
 const barGeo = new THREE.PlaneGeometry(1, 0.14);
@@ -40,8 +40,26 @@ export class HealthBar {
   }
 }
 
-let bruteGeoCache: THREE.BufferGeometry | null = null;
-let bossGeoCache: THREE.BufferGeometry | null = null;
+const geoCache = new Map<string, THREE.BufferGeometry>();
+const GEO: Record<string, () => THREE.BufferGeometry> = {
+  brute: () => bruteGeometry(),
+  warlord: () => bossGeometry(),
+  twin: () => bossGeometry(),
+  charger: () => chargerGeometry(),
+  bomber: () => bomberGeometry(),
+  queen: () => queenGeometry(),
+};
+/** Material tints (multiplied with the vertex colors). */
+const TINT: Record<string, string> = { twinA: '#ffb0a8', twinB: '#9fdcff', guard: '#ffd98a' };
+
+function cachedGeometry(key: string): THREE.BufferGeometry {
+  let g = geoCache.get(key);
+  if (!g) {
+    g = GEO[key]();
+    geoCache.set(key, g);
+  }
+  return g;
+}
 
 export class BruteView {
   readonly root = new THREE.Group();
@@ -54,11 +72,11 @@ export class BruteView {
   done = false;
 
   constructor(b: Brute) {
-    let geo: THREE.BufferGeometry;
-    if (b.boss) geo = bossGeoCache ??= bossGeometry();
-    else geo = bruteGeoCache ??= bruteGeometry();
+    const kind = b.boss ? (b.boss.kind ?? 'warlord') : 'brute';
     this.mat = createUnitMaterial(this.anim);
-    this.body = new THREE.Mesh(geo, this.mat);
+    if (kind === 'twin') this.mat.color.set(b.x < 0 ? TINT.twinA : TINT.twinB);
+    if (b.guard) this.mat.color.set(TINT.guard);
+    this.body = new THREE.Mesh(cachedGeometry(kind), this.mat);
     this.body.castShadow = true;
     this.scale = (b.r ?? BRUTE_R) / 0.95;
     this.body.scale.setScalar(this.scale);
@@ -88,16 +106,34 @@ export class BruteView {
     this.body.rotation.y = Math.atan2(-b.fx, b.fz);
     let lean = 0;
     let bob = 0;
+    let shake = 0;
+    const step = (b.boss ? 3.5 : 6) * (b.enraged ? 1.4 : 1);
     // leg swing on the GPU: sin(time * 11 * speed); the body bob runs at twice that (one per step)
-    this.anim.value.set(0, b.state === 'walk' ? 0.75 : 0, (b.boss ? 3.5 : 6) / 11);
-    if (b.state === 'walk') bob = Math.abs(Math.sin(time * (b.boss ? 3.5 : 6))) * 0.12 * this.scale;
+    let swing = b.state === 'walk' ? 0.75 : 0;
+    let swingSpeed = step / 11;
+    if (b.state === 'walk') bob = Math.abs(Math.sin(time * step)) * 0.12 * this.scale;
     else if (b.state === 'windup') lean = -0.35 * (1 - Math.max(0, b.t) / b.windup);
     else if (b.state === 'recover') lean = 0.3 * Math.max(0, b.t / 0.85);
+    else if (b.state === 'aim') {
+      // rears back, pawing the ground
+      lean = -0.3;
+      shake = 0.05 * this.scale;
+      swing = 0.35;
+      swingSpeed = 1.6;
+    } else if (b.state === 'charge') {
+      lean = 0.45;
+      swing = 1.1;
+      swingSpeed = 2.4;
+      bob = Math.abs(Math.sin(time * 26)) * 0.15 * this.scale;
+    } else if (b.state === 'throw') lean = -0.45 * (1 - Math.max(0, b.t) / 0.55);
     else bob = Math.sin(time * 2) * 0.04;
+    this.anim.value.set(0, swing, swingSpeed);
     this.body.rotation.x = lean;
     this.body.position.y = bob;
+    this.body.position.x = shake ? Math.sin(time * 70) * shake : 0;
     const f = b.hitT > 0 ? Math.min(b.boss ? 0.1 : 0.28, b.hitT * 3) : 0;
-    this.mat.emissive.setRGB(f, f, f);
+    const rage = b.enraged ? 0.18 + Math.sin(time * 9) * 0.08 : 0;
+    this.mat.emissive.setRGB(f + rage, f, f);
     if (!b.boss) this.bar.set(b.hp / b.maxHp);
   }
 

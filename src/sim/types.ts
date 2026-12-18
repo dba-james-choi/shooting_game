@@ -53,12 +53,32 @@ export interface BarrelDef {
   z: number;
 }
 
+/**
+ * Boss archetypes:
+ * - warlord: slow giant, ground smash + minion waves
+ * - charger: telegraphs a straight charge through the squad (dodge sideways)
+ * - bomber: keeps its distance and lobs bombs at marked spots
+ * - queen: frequent broods, summons royal guards at 60% / 30% hp
+ * - twin: two smaller giants; the survivor enrages when its sibling falls
+ */
+export type BossKind = 'warlord' | 'charger' | 'bomber' | 'queen' | 'twin';
+
 export interface BossDef {
+  /** Archetype (default warlord). */
+  kind?: BossKind;
   /** Minions spawned per wave, their hp and the seconds between waves. */
   minions: number;
   minionHp: number;
   every: number;
   speed: number;
+  /** Share of runners in minion waves (default 0.3). */
+  runners?: number;
+  /** Seconds between special attacks (charge / bomb volley). */
+  ability?: number;
+  /** Bombs per volley (bomber). */
+  bombs?: number;
+  /** Hp of each royal guard (queen). */
+  guardHp?: number;
 }
 
 export interface BruteDef {
@@ -118,6 +138,11 @@ export type SimEventType =
   | 'bruteDie'
   | 'bossDie'
   | 'bossSpawn'
+  | 'bossCharge'
+  | 'bossEnrage'
+  | 'bombThrow'
+  | 'bombHit'
+  | 'guardSummon'
   | 'cageBreak'
   | 'revive'
   | 'wave'
